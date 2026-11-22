@@ -193,6 +193,7 @@ def process_scan_session_task(self, session_id=None, correlation_id=None, **kwar
                 for c in session.candidates.all()
             }
             new_candidates = []
+            updated_candidates_map = {}
             for idx, item_data in enumerate(items):
                 # Use AI-provided source_image_index if available, else distribute evenly
                 source_idx = item_data.get('source_image_index')
@@ -350,7 +351,8 @@ def process_scan_session_task(self, session_id=None, correlation_id=None, **kwar
                     existing.quantity = float(existing.quantity) + float(quantity)
                     if final_package_count and existing.package_count:
                         existing.package_count += final_package_count
-                    existing.save(update_fields=['quantity', 'package_count'])
+                    if getattr(existing, 'pk', None):
+                        updated_candidates_map[existing.pk] = existing
                 else:
                     new_cand = ScanCandidate(
                         scan_session=session,
@@ -393,6 +395,12 @@ def process_scan_session_task(self, session_id=None, correlation_id=None, **kwar
                     new_candidates.append(new_cand)
                     existing_candidates_map[lookup_key] = new_cand
                     candidate_count += 1
+
+            if updated_candidates_map:
+                ScanCandidate.objects.bulk_update(
+                    list(updated_candidates_map.values()),
+                    ['quantity', 'package_count']
+                )
 
             if new_candidates:
                 ScanCandidate.objects.bulk_create(new_candidates)

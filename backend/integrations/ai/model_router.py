@@ -279,13 +279,16 @@ class ModelRouter:
         }
 
         prepared_paths = []
+        overview_paths = []
         temp_files_to_cleanup = []
 
         for path in valid_paths:
             is_dark = os.path.basename(path) in dark_warning_filenames
             prep_results = self._prepare_image_and_crops_for_ai(path, is_dark=is_dark)
-            for prep_path, is_temp in prep_results:
+            for idx, (prep_path, is_temp) in enumerate(prep_results):
                 prepared_paths.append(prep_path)
+                if idx == 0:
+                    overview_paths.append(prep_path)
                 if is_temp:
                     temp_files_to_cleanup.append(prep_path)
 
@@ -297,6 +300,8 @@ class ModelRouter:
 
         try:
             # 3. OCR Text Extraction & Object Detection Stage
+            # Run OCR and object detection on the primary full-scene overview images.
+            # Avoid re-running OCR sequentially on high-detail crops to eliminate 6-12s of latency.
             t_ocr_start = time.time()
             ocr_text = ""
             ocr_context = ""
@@ -306,7 +311,8 @@ class ModelRouter:
             if ocr_enabled:
                 ocr_results = []
                 detected_objects = []
-                for path in prepared_paths:
+                target_ocr_paths = overview_paths if overview_paths else prepared_paths
+                for path in target_ocr_paths:
                     res = self.ocr_client.extract_text(path)
                     if res.get("success") and res.get("text"):
                         ocr_results.append(res["text"])

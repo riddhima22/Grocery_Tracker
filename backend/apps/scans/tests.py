@@ -1244,3 +1244,133 @@ class MultiItemDetectionAndTilingTests(TestCase):
                 os.unlink(empty_tmp.name)
             if os.path.exists(corrupt_tmp.name):
                 os.unlink(corrupt_tmp.name)
+
+
+class MultiItemScanOptimizationTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            email="multi_scan@example.com",
+            password="securepassword123",
+            first_name="Multi",
+            last_name="Tester",
+        )
+        self.session = ScanSession.objects.create(
+            user=self.user,
+            status=ScanSession.Statuses.PROCESSING,
+            image_count=1,
+        )
+        self.scan_image = ScanImage.objects.create(
+            scan_session=self.session,
+            image=SimpleUploadedFile("groceries.jpg", b"fake_bytes", content_type="image/jpeg"),
+            status=ScanImage.Statuses.PENDING,
+        )
+
+    def test_configured_task_and_ai_timeouts(self):
+        """Verify Celery task and AI timeouts are configured for multi-item resilience."""
+        from django.conf import settings
+        self.assertEqual(settings.AI_REQUEST_TIMEOUT_SECONDS, 35)
+        self.assertEqual(settings.CELERY_TASK_SOFT_TIME_LIMIT, 90)
+        self.assertEqual(settings.CELERY_TASK_TIME_LIMIT, 110)
+
+    def test_ocr_only_runs_on_overview_image_not_crops(self):
+        """Verify ModelRouter runs OCR & Object Detection only on overview image, avoiding 6x latency."""
+        router = ModelRouter()
+        overview_path = "/tmp/fake_overview.jpg"
+        crop1_path = "/tmp/fake_crop1.jpg"
+        crop2_path = "/tmp/fake_crop2.jpg"
+
+        mock_prep = [
+            (overview_path, False),
+            (crop1_path, False),
+            (crop2_path, False),
+        ]
+
+        with patch.object(router, 'run_image_quality_checks', return_value=([], [], ["/fake/input.jpg"])), \
+             patch.object(router, '_prepare_image_and_crops_for_ai', return_value=mock_prep), \
+             patch.object(router.ocr_client, 'extract_text', return_value={"success": True, "text": "PACKAGING TEXT"}) as mock_ocr, \
+             patch.object(router.ocr_client, 'object_localization', return_value=[{"name": "Apple", "score": 0.95}]) as mock_obj, \
+             patch.object(router.ai_client, 'analyze_grocery_images', return_value={"items": []}) as mock_ai:
+
+            result = router.process_scan(["/fake/input.jpg"])
+
+            # Verify OCR and Object Detection were only called ONCE for the overview image
+            self.assertEqual(mock_ocr.call_count, 1)
+            mock_ocr.assert_called_once_with(overview_path)
+
+            self.assertEqual(mock_obj.call_count, 1)
+            mock_obj.assert_called_once_with(overview_path)
+
+            # Verify Multimodal AI still received all 3 images (overview + crops)
+            self.assertEqual(mock_ai.call_count, 1)
+            passed_paths = mock_ai.call_args[0][0]
+            self.assertEqual(passed_paths, [overview_path, crop1_path, crop2_path])
+
+    def test_multi_item_task_execution_with_20_items_bulk_save(self):
+        """Verify process_scan_task handles 20 items efficiently using bulk operations."""
+        from apps.scans.tasks import process_scan_session_task
+
+        # Generate 20 items: 18 unique, 2 duplicates to verify incrementing quantity
+        mock_items = []
+        for i in range(1, 19):
+            mock_items.append({
+                "name": f"Grocery Item {i}",
+                "brand": "BrandX",
+                "category": "Vegetables",
+                "quantity": 1.0,
+                "unit": "pack",
+                "storage_zone": "fridge",
+                "confidence": "High",
+                "source_image_index": 0,
+            })
+        # Add 2 duplicate items of Grocery Item 1
+        mock_items.append({
+            "name": "Grocery Item 1",
+            "brand": "BrandX",
+            "category": "Vegetables",
+            "quantity": 2.0,
+            "unit": "pack",
+            "storage_zone": "fridge",
+            "confidence": "High",
+            "source_image_index": 0,
+        })
+        mock_items.append({
+            "name": "Grocery Item 2",
+            "brand": "BrandX",
+            "category": "Vegetables",
+            "quantity": 1.5,
+            "unit": "pack",
+            "storage_zone": "fridge",
+            "confidence": "High",
+            "source_image_index": 0,
+        })
+
+        mock_scan_result = {
+            "success": True,
+            "warnings": [],
+            "items": mock_items,
+        }
+
+        with patch("apps.scans.tasks.ModelRouter") as MockRouterClass:
+            mock_router_instance = MagicMock()
+            mock_router_instance.process_scan.return_value = mock_scan_result
+            MockRouterClass.return_value = mock_router_instance
+
+            # Execute task
+            process_scan_session_task(str(self.session.id))
+
+        self.session.refresh_from_db()
+        self.assertEqual(self.session.status, ScanSession.Statuses.COMPLETED)
+        self.assertEqual(self.session.successful_image_count, 1)
+
+        # 18 unique candidates should be saved
+        candidates = list(self.session.candidates.all())
+        self.assertEqual(len(candidates), 18)
+
+        # Item 1 should have quantity 1.0 + 2.0 = 3.0
+        item1 = self.session.candidates.get(name="Grocery Item 1")
+        self.assertEqual(float(item1.quantity), 3.0)
+
+        # Item 2 should have quantity 1.0 + 1.5 = 2.5
+        item2 = self.session.candidates.get(name="Grocery Item 2")
+        self.assertEqual(float(item2.quantity), 2.5)
+

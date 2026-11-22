@@ -108,7 +108,7 @@ class OpenAIClient(GroceryVisionService, RecipeGenerationService, MealInferenceS
         self.client = None
         if self.enabled:
             try:
-                timeout_sec = getattr(settings, 'AI_REQUEST_TIMEOUT_SECONDS', 22)
+                timeout_sec = getattr(settings, 'AI_REQUEST_TIMEOUT_SECONDS', 35)
                 client_kwargs = {
                     'api_key': self.api_key,
                     'timeout': float(timeout_sec),
@@ -177,7 +177,7 @@ class OpenAIClient(GroceryVisionService, RecipeGenerationService, MealInferenceS
                     }
                 })
 
-            timeout_sec = getattr(settings, 'AI_REQUEST_TIMEOUT_SECONDS', 22)
+            timeout_sec = getattr(settings, 'AI_REQUEST_TIMEOUT_SECONDS', 35)
             logger.info(f"[openai_started] {corr_tag}Calling OpenAI ({self.model_name}) timeout={timeout_sec}s images={len(image_paths)}")
             response = self.client.chat.completions.create(
                 model=self.model_name,

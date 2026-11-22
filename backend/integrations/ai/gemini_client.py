@@ -283,7 +283,7 @@ class GeminiClient(GroceryVisionService, RecipeGenerationService, MealInferenceS
 
         candidate_models = self._get_candidate_models(self.scan_model_name)
         overall_start = time.time()
-        time_budget_sec = getattr(settings, 'AI_REQUEST_TIMEOUT_SECONDS', 22)
+        time_budget_sec = getattr(settings, 'AI_REQUEST_TIMEOUT_SECONDS', 35)
         service_unavailable_count = 0
         last_exception = None
         raw_text = None

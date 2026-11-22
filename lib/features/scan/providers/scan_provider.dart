@@ -124,7 +124,7 @@ class ScanProvider extends ChangeNotifier {
     _stopPolling();
 
     int attempts = 0;
-    const maxAttempts = 30; // Max 60 seconds (2s interval) overall budget
+    const maxAttempts = 45; // Max 90 seconds (2s interval) overall budget for multi-item scans
     final pollStopwatch = Stopwatch()..start();
 
     _pollingTimer = Timer.periodic(const Duration(seconds: 2), (timer) async {
@@ -138,17 +138,21 @@ class ScanProvider extends ChangeNotifier {
       // Update progressive UI messages based on elapsed time
       if (attempts == 2) {
         _scanStageMessage = 'Reading packaging & labels...';
-        _scanProgress = 0.55;
+        _scanProgress = 0.40;
         notifyListeners();
       } else if (attempts == 5) {
-        _scanStageMessage = 'Identifying items & brands...';
+        _scanStageMessage = 'Identifying multiple items & brands...';
+        _scanProgress = 0.55;
+        notifyListeners();
+      } else if (attempts == 10) {
+        _scanStageMessage = 'Analyzing fine details & packaging text...';
         _scanProgress = 0.70;
         notifyListeners();
-      } else if (attempts == 9) {
+      } else if (attempts == 18) {
         _scanStageMessage = 'Estimating shelf life & storage guidance...';
         _scanProgress = 0.85;
         notifyListeners();
-      } else if (attempts == 14) {
+      } else if (attempts == 26) {
         _scanStageMessage = 'Almost ready, finalizing candidates...';
         _scanProgress = 0.94;
         notifyListeners();
