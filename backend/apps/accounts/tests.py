@@ -15,6 +15,8 @@ User = get_user_model()
 class AuthTests(APITestCase):
     def setUp(self):
         self.register_url = reverse('register')
+        from django.core.cache import cache
+        cache.clear()
         self.login_url = reverse('token_obtain_pair')
         self.me_url = reverse('user_profile')
         self.google_url = reverse('google_login')
@@ -102,6 +104,8 @@ class AuthTests(APITestCase):
 
 class SecurityAuthTests(APITestCase):
     def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
         self.google_url = reverse('google_login')
         self.apple_url = reverse('apple_login')
         self.verify_email_url = reverse('verify_email')
@@ -290,6 +294,8 @@ class SecurityAuthTests(APITestCase):
 
 class JWTTokenLifecycleTests(APITestCase):
     def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
         self.login_url = reverse('token_obtain_pair')
         self.refresh_url = reverse('token_refresh')
         self.logout_url = reverse('token_blacklist')
@@ -354,3 +360,137 @@ class JWTTokenLifecycleTests(APITestCase):
         self.client.credentials()
         blacklisted_refresh_res = self.client.post(self.refresh_url, {'refresh': refresh_token_2}, format='json')
         self.assertEqual(blacklisted_refresh_res.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_password_reset_revokes_outstanding_refresh_tokens(self):
+        """Resetting password must blacklist all existing refresh tokens for the user."""
+        user = User.objects.create_user(
+            email='pw_revoke@example.com',
+            password='OldPassword123!',
+            display_name='Revoke Tester'
+        )
+        login_res = self.client.post(self.login_url, {'email': 'pw_revoke@example.com', 'password': 'OldPassword123!'}, format='json')
+        self.assertEqual(login_res.status_code, status.HTTP_200_OK)
+        old_refresh = login_res.data.get('data', login_res.data)['refresh']
+
+        reset_token = PasswordResetToken.create_for_user(user)
+        reset_res = self.client.post(
+            reverse('reset_password'),
+            {'token': reset_token.token, 'password': 'NewStrongPassword123!'},
+            format='json'
+        )
+        self.assertEqual(reset_res.status_code, status.HTTP_200_OK)
+
+        # Old refresh token must now be rejected
+        reuse_res = self.client.post(self.refresh_url, {'refresh': old_refresh}, format='json')
+        self.assertEqual(reuse_res.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    @patch('apps.accounts.views._verify_google_id_token')
+    def test_google_login_prevents_pre_account_takeover(self, mock_verify):
+        """Unverified password signup must have its password invalidated when claimed by verified Google OAuth."""
+        victim = User.objects.create_user(
+            email='pre_takeover@example.com',
+            password='AttackerKnownPassword123!',
+            display_name='Pre Account'
+        )
+        self.assertFalse(victim.email_verified)
+        mock_verify.return_value = {
+            'email': 'pre_takeover@example.com',
+            'email_verified': True,
+            'name': 'Real Owner'
+        }
+        res = self.client.post(reverse('google_login'), {'token': 'valid-google-id-token'}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+
+        victim.refresh_from_db()
+        self.assertTrue(victim.email_verified)
+        self.assertFalse(victim.has_usable_password())
+
+    @patch('apps.accounts.views.google_id_token.verify_oauth2_token')
+    def test_google_login_verifies_oauth_token_with_configured_client_id(self, mock_oauth_verify):
+        """Production Google OAuth token with matching audience returns application JWT tokens."""
+        from django.test import override_settings
+
+        web_client_id = '956872126739-4pj0hinm116vfet5f5d3ft5pukdtm12p.apps.googleusercontent.com'
+        mock_oauth_verify.return_value = {
+            'iss': 'https://accounts.google.com',
+            'aud': web_client_id,
+            'email': 'prod_google@example.com',
+            'email_verified': True,
+            'name': 'Prod Google User',
+            'sub': 'google-sub-123',
+        }
+        with override_settings(DEBUG=False, GOOGLE_CLIENT_ID=web_client_id, GOOGLE_ALLOWED_CLIENT_IDS=[web_client_id]):
+            res = self.client.post(reverse('google_login'), {'token': 'hdr.payload.sig'}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertTrue(res.data['success'])
+        self.assertIn('access', res.data['data']['tokens'])
+        self.assertIn('refresh', res.data['data']['tokens'])
+
+    @patch('apps.accounts.views.google_id_token.verify_oauth2_token')
+    def test_google_login_rejects_audience_mismatch_in_production(self, mock_oauth_verify):
+        """Google OAuth token for a different client ID must fail closed with 401."""
+        from django.test import override_settings
+
+        web_client_id = '956872126739-4pj0hinm116vfet5f5d3ft5pukdtm12p.apps.googleusercontent.com'
+        mock_oauth_verify.return_value = {
+            'iss': 'https://accounts.google.com',
+            'aud': 'different-client-id.apps.googleusercontent.com',
+            'email': 'wrong_aud@example.com',
+            'email_verified': True,
+        }
+        with override_settings(DEBUG=False, GOOGLE_CLIENT_ID=web_client_id, GOOGLE_ALLOWED_CLIENT_IDS=[web_client_id]):
+            res = self.client.post(reverse('google_login'), {'token': 'hdr.payload.sig'}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(res.data['error'], 'Invalid, expired, or unverified Google identity token.')
+
+    @patch('apps.notifications.services.get_or_initialize_firebase', return_value=True)
+    @patch('firebase_admin.auth.verify_id_token')
+    @patch('apps.accounts.views.google_id_token.verify_oauth2_token', side_effect=ValueError('Wrong issuer'))
+    def test_google_login_accepts_valid_firebase_id_token_fallback(self, _mock_oauth, mock_fb_verify, _mock_fb_init):
+        """If a Firebase ID token is sent instead of a Google OAuth ID token, Firebase Admin verifies it."""
+        from django.test import override_settings
+
+        mock_fb_verify.return_value = {
+            'iss': 'https://securetoken.google.com/grocerytracker-9ae8c',
+            'aud': 'grocerytracker-9ae8c',
+            'email': 'fb_user@example.com',
+            'email_verified': True,
+            'name': 'Firebase User',
+        }
+        with override_settings(DEBUG=False, GOOGLE_CLIENT_ID='web-id', GOOGLE_ALLOWED_CLIENT_IDS=['web-id']):
+            res = self.client.post(reverse('google_login'), {'token': 'hdr.fbpayload.sig'}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertIn('access', res.data['data']['tokens'])
+
+    def test_registration_and_resend_dispatch_verification_email(self):
+        """Register and resend-verification send non-empty verification tokens via Django mail backend."""
+        from django.core import mail
+        from django.test import override_settings
+
+        with override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend'):
+            res = self.client.post(
+                reverse('register'),
+                {
+                    'email': 'mailtest@example.com',
+                    'password': 'StrongPassword123!',
+                    'display_name': 'Mail Tester',
+                },
+                format='json',
+            )
+            self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+            self.assertEqual(len(mail.outbox), 1)
+            self.assertIn('Verify your FreshTrack account', mail.outbox[0].subject)
+
+            user = User.objects.get(email='mailtest@example.com')
+            self.client.force_authenticate(user=user)
+            res2 = self.client.post(reverse('resend_verification'), {}, format='json')
+            self.assertEqual(res2.status_code, status.HTTP_200_OK)
+            self.assertEqual(len(mail.outbox), 2)
+
+            token_obj = EmailVerificationToken.objects.filter(user=user, is_used=False).first()
+            self.assertIn(token_obj.token, mail.outbox[1].body)
+
+            verify_res = self.client.post(reverse('verify_email'), {'token': token_obj.token}, format='json')
+            self.assertEqual(verify_res.status_code, status.HTTP_200_OK)
+            user.refresh_from_db()
+            self.assertTrue(user.email_verified)

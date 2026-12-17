@@ -1,4 +1,5 @@
 from django.contrib.auth import get_user_model
+from django.contrib.auth.password_validation import validate_password
 from rest_framework import serializers
 from rest_framework.exceptions import ValidationError
 
@@ -17,6 +18,10 @@ class UserRegisterSerializer(serializers.ModelSerializer):
         if User.objects.filter(email=norm_email).exists():
             raise ValidationError("An account with this email already exists.")
         return norm_email
+
+    def validate_password(self, value):
+        validate_password(value)
+        return value
 
     def validate_display_name(self, value):
         return value.strip()
@@ -56,6 +61,7 @@ class PasswordResetConfirmSerializer(serializers.Serializer):
         pw = attrs.get('password') or attrs.get('new_password')
         if not pw:
             raise ValidationError("A new password with at least 8 characters is required.")
+        validate_password(pw)
         attrs['password'] = pw
         return attrs
 

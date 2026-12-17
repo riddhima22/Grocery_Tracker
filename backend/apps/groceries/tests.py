@@ -522,5 +522,37 @@ class SmartUnitClassificationBackendTests(APITestCase):
         res = lookup_open_food_facts("000000000000000000")
         self.assertIsNone(res)
 
+    def test_invalid_decimal_quantity_returns_400_not_500(self):
+        """Regression test: non-numeric decimal inputs must return 400, not crash with InvalidOperation."""
+        user = User.objects.create_user(
+            email='decimal_guard@example.com',
+            password='Password123!',
+            display_name='Decimal Tester',
+        )
+        item = GroceryItem.objects.create(
+            user=user,
+            name='Test Oats',
+            quantity=2.0,
+            unit='kg',
+            storage_zone='pantry',
+        )
+        client = self.client_class()
+        client.force_authenticate(user=user)
+
+        for endpoint, field in [
+            (f'/api/v1/groceries/{item.id}/adjust-quantity/', 'adjustment'),
+            (f'/api/v1/groceries/{item.id}/consume/', 'quantity'),
+            (f'/api/v1/groceries/{item.id}/waste/', 'quantity'),
+        ]:
+            for bad_val in ['not-a-decimal', 'NaN', 'Infinity', '-Infinity', '999999999', True]:
+                resp = client.post(endpoint, {field: bad_val}, format='json')
+                self.assertEqual(
+                    resp.status_code,
+                    status.HTTP_400_BAD_REQUEST,
+                    msg=f"Failed on {endpoint} with {bad_val!r}",
+                )
+                self.assertFalse(resp.data['success'])
+
+
 
 

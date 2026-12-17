@@ -337,6 +337,35 @@ AI_TILING_ENABLED = env.bool('AI_TILING_ENABLED', default=True)
 # Open Food Facts configuration
 OPEN_FOOD_FACTS_BASE_URL = env('OPEN_FOOD_FACTS_BASE_URL', default='https://world.openfoodfacts.org')
 
+# OAuth & Firebase Authentication configuration
+_raw_google_client_id = env('GOOGLE_CLIENT_ID', default=env('GOOGLE_OAUTH_CLIENT_ID', default=''))
+GOOGLE_CLIENT_ID = _raw_google_client_id.strip().strip('\'"') if isinstance(_raw_google_client_id, str) else ''
+GOOGLE_ALLOWED_CLIENT_IDS = [
+    cid.strip().strip('\'"')
+    for cid in env.list('GOOGLE_ALLOWED_CLIENT_IDS', default=([GOOGLE_CLIENT_ID] if GOOGLE_CLIENT_ID else []))
+    if isinstance(cid, str) and cid.strip()
+]
+APPLE_CLIENT_ID = env('APPLE_CLIENT_ID', default='').strip().strip('\'"')
+FIREBASE_CREDENTIALS_JSON = env('FIREBASE_CREDENTIALS_JSON', default='')
+FIREBASE_PROJECT_ID = env('FIREBASE_PROJECT_ID', default='grocerytracker-9ae8c').strip()
+
+# Email / SMTP configuration
+EMAIL_HOST = env('EMAIL_HOST', default='').strip()
+EMAIL_PORT = env.int('EMAIL_PORT', default=587)
+EMAIL_USE_TLS = env.bool('EMAIL_USE_TLS', default=True)
+EMAIL_USE_SSL = env.bool('EMAIL_USE_SSL', default=False)
+EMAIL_HOST_USER = env('EMAIL_HOST_USER', default='').strip()
+EMAIL_HOST_PASSWORD = env('EMAIL_HOST_PASSWORD', default='')
+EMAIL_TIMEOUT = env.int('EMAIL_TIMEOUT', default=10)
+DEFAULT_FROM_EMAIL = env('DEFAULT_FROM_EMAIL', default=(EMAIL_HOST_USER or 'noreply@freshtrack.app')).strip()
+
+_default_email_backend = (
+    'django.core.mail.backends.console.EmailBackend'
+    if (is_dev_or_test and not EMAIL_HOST)
+    else 'django.core.mail.backends.smtp.EmailBackend'
+)
+EMAIL_BACKEND = env('EMAIL_BACKEND', default=_default_email_backend)
+
 
 # Import security checks so they register on startup
 import config.checks  # noqa: F401

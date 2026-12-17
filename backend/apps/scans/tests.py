@@ -35,6 +35,17 @@ class OCRTextParserTests(TestCase):
         # Test partial formats (MM/YYYY)
         self.assertEqual(parse_absolute_date("08/2026"), datetime.date(2026, 8, 1))
 
+        # Test 2-digit year format (DD/MM/YY)
+        self.assertEqual(parse_absolute_date("15/05/27"), datetime.date(2027, 5, 15))
+
+    def test_same_line_mfg_and_exp_dates(self):
+        """Both MFG and EXP dates on a single OCR line must be parsed independently."""
+        text = "MFG: 10/01/2026  EXP: 10/07/2026"
+        res = OCRDateParser.extract_dates(text)
+        self.assertEqual(res["manufacturing_date"], datetime.date(2026, 1, 10))
+        self.assertEqual(res["expiry_date"], datetime.date(2026, 7, 10))
+        self.assertEqual(res["date_source"], "ocr_verified")
+
     def test_relative_date_parsing_months(self):
         # Mock packaging text
         text = "PKD: 10/01/2026\nBEST BEFORE 6 MONTHS FROM PACKING\n"
@@ -1014,13 +1025,14 @@ class ScanDispatchAndLoggerTests(APITestCase):
         self.assertEqual(response.status_code, 503)
         self.assertFalse(response.data["success"])
         self.assertEqual(response.data["error"]["code"], "TASK_DISPATCH_FAILED")
-        self.assertIn("Connection refused", response.data["error"]["details"])
+        self.assertNotIn("details", response.data["error"])
 
         session_id = response.data["error"]["session_id"]
         session = ScanSession.objects.get(id=session_id)
 
-        # 2. Session is NOT stuck in PENDING
+        # 2. Session is NOT stuck in PENDING and records failure details internally
         self.assertEqual(session.status, ScanSession.Statuses.FAILED)
+        self.assertIn("Connection refused", session.error_message)
         self.assertIsNotNone(session.completed_at)
 
         # 3. ScanImage records are marked FAILED
@@ -1306,7 +1318,7 @@ class MultiItemScanOptimizationTests(TestCase):
             self.assertEqual(passed_paths, [overview_path, crop1_path, crop2_path])
 
     def test_multi_item_task_execution_with_20_items_bulk_save(self):
-        """Verify process_scan_task handles 20 items efficiently using bulk operations."""
+        """Verify process_scan_session_task handles 20 items efficiently using bulk operations."""
         from apps.scans.tasks import process_scan_session_task
 
         # Generate 20 items: 18 unique, 2 duplicates to verify incrementing quantity

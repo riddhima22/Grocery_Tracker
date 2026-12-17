@@ -136,9 +136,12 @@ def process_scan_session_task(self, session_id=None, correlation_id=None, **kwar
     session.status = ScanSession.Statuses.PROCESSING
     session.save(update_fields=['status'])
 
-    # 1. Instantiate the AI / OCR pipeline orchestrator
+    # 1. Instantiate the AI / OCR pipeline orchestrator (supports both local and remote storage)
+    import contextlib
+    from common.storage_utils import materialize_field_file
+
     router = ModelRouter()
-    image_paths = [img.image.path for img in images]
+    image_list = list(images)
 
     successful_count = 0
     failed_count = 0
@@ -147,10 +150,14 @@ def process_scan_session_task(self, session_id=None, correlation_id=None, **kwar
 
     try:
         # 2. Process all images through the router pipeline
-        t_ai_start = time.time()
-        logger.info(f"[ai_started] CorrelationID={correlation_id} session_id={session_id} image_count={len(image_paths)}")
-        result = router.process_scan(image_paths, correlation_id=correlation_id, session_id=session_id)
-        t_ai = time.time() - t_ai_start
+        with contextlib.ExitStack() as stack:
+            image_paths = [stack.enter_context(materialize_field_file(img.image)) for img in image_list]
+            image_paths = [p for p in image_paths if p]
+
+            t_ai_start = time.time()
+            logger.info(f"[ai_started] CorrelationID={correlation_id} session_id={session_id} image_count={len(image_paths)}")
+            result = router.process_scan(image_paths, correlation_id=correlation_id, session_id=session_id)
+            t_ai = time.time() - t_ai_start
 
         if not result.get("success"):
             raise Exception(result.get("error", "Scan processing failed."))

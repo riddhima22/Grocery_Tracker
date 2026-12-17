@@ -27,6 +27,14 @@ def parse_absolute_date(text: str) -> datetime.date:
         except ValueError:
             pass
 
+    # 2b. Try DD-MM-YY (2-digit year -> 20YY)
+    match = re.search(r'\b(\d{1,2})-(\d{1,2})-(\d{2})\b', text)
+    if match:
+        try:
+            return datetime.date(2000 + int(match.group(3)), int(match.group(2)), int(match.group(1)))
+        except ValueError:
+            pass
+
     # 3. Try MM-YYYY (defaulting to first day of month or last day, let's use first day of month)
     match = re.search(r'\b(\d{1,2})-(\d{4})\b', text)
     if match:
@@ -93,11 +101,24 @@ class OCRDateParser:
         pkd_pattern = re.compile(r'\b(pkd|packed|packed\s*on|packing|pkg)\b', re.IGNORECASE)
         exp_pattern = re.compile(r'\b(exp|use\s*by|expiry|expiry\s*date|best\s*before|use\s*before)\b', re.IGNORECASE)
 
+        # Helper to extract the slice immediately following a matched label up to the next label
+        def _slice_after_label(full_line: str, label_match) -> str:
+            start = label_match.end()
+            remainder = full_line[start:]
+            next_label = re.search(
+                r'\b(mfg|mfd|manufacturing|manufactured|pkd|packed|packing|pkg|exp|use\s*by|expiry|best\s*before|use\s*before)\b',
+                remainder,
+                re.IGNORECASE,
+            )
+            return remainder[:next_label.start()] if next_label else remainder
+
         # Find dates on lines or surrounding lines
         for i, line in enumerate(lines):
             # Check Mfg
-            if mfg_pattern.search(line):
-                parsed = parse_absolute_date(line)
+            m_mfg = mfg_pattern.search(line)
+            if m_mfg:
+                seg = _slice_after_label(line, m_mfg)
+                parsed = parse_absolute_date(seg) or parse_absolute_date(line)
                 if parsed:
                     mfg_date = parsed
                     raw_mfg_text = line
@@ -108,8 +129,10 @@ class OCRDateParser:
                         raw_mfg_text = f"{line} {lines[i+1]}"
 
             # Check Pkd
-            if pkd_pattern.search(line):
-                parsed = parse_absolute_date(line)
+            m_pkd = pkd_pattern.search(line)
+            if m_pkd:
+                seg = _slice_after_label(line, m_pkd)
+                parsed = parse_absolute_date(seg) or parse_absolute_date(line)
                 if parsed:
                     pkd_date = parsed
                     raw_pkd_text = line
@@ -120,11 +143,13 @@ class OCRDateParser:
                         raw_pkd_text = f"{line} {lines[i+1]}"
 
             # Check Exp/Use By
-            if exp_pattern.search(line):
-                parsed = parse_absolute_date(line)
+            m_exp = exp_pattern.search(line)
+            if m_exp:
+                seg = _slice_after_label(line, m_exp)
+                parsed = parse_absolute_date(seg) or parse_absolute_date(line)
                 if parsed:
                     # Distinguish EXP from BEST BEFORE
-                    if "best" in line.lower() or "bb" in line.lower():
+                    if "best" in m_exp.group(0).lower() or "bb" in line.lower():
                         bb_date = parsed
                     else:
                         exp_date = parsed
@@ -132,7 +157,7 @@ class OCRDateParser:
                 elif i + 1 < len(lines):
                     parsed = parse_absolute_date(lines[i+1])
                     if parsed:
-                        if "best" in line.lower() or "bb" in line.lower():
+                        if "best" in m_exp.group(0).lower() or "bb" in line.lower():
                             bb_date = parsed
                         else:
                             exp_date = parsed
