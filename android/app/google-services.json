@@ -14,6 +14,22 @@
       },
       "oauth_client": [
         {
+          "client_id": "956872126739-bbqn7fn8dabs3du28reg0e3ln8mo4h1d.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.grocery_track",
+            "certificate_hash": "0c2a438a5aa35a7c001f32064c43e243ddbbaf0c"
+          }
+        },
+        {
+          "client_id": "956872126739-qrjd6jfv662attjmrj5apr5eeqjj80f1.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.grocery_track",
+            "certificate_hash": "99a696fce331b39b588d83a5bfa9e31f4d62356f"
+          }
+        },
+        {
           "client_id": "956872126739-4pj0hinm116vfet5f5d3ft5pukdtm12p.apps.googleusercontent.com",
           "client_type": 3
         }

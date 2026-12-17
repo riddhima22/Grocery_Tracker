@@ -94,3 +94,28 @@ def check_openai_configuration(app_configs, **kwargs):
             )
 
     return messages
+
+
+@register(Tags.security, deploy=True)
+def check_auth_and_email_configuration(app_configs, **kwargs):
+    """Verify OAuth client ID and SMTP email settings in production without exposing secrets."""
+    warnings = []
+    if not settings.DEBUG:
+        if not getattr(settings, 'GOOGLE_CLIENT_ID', '') and not getattr(settings, 'GOOGLE_ALLOWED_CLIENT_IDS', []):
+            warnings.append(
+                Warning(
+                    'GOOGLE_CLIENT_ID is not configured in production; Google Sign-In will fail closed.',
+                    hint='Set GOOGLE_CLIENT_ID to your Firebase Web OAuth Client ID in Render environment variables.',
+                    id='freshtrack.W004',
+                )
+            )
+        email_backend = getattr(settings, 'EMAIL_BACKEND', '')
+        if 'smtp' in email_backend and not getattr(settings, 'EMAIL_HOST', ''):
+            warnings.append(
+                Warning(
+                    'EMAIL_HOST is not configured in production; verification and password-reset emails will fail.',
+                    hint='Set EMAIL_HOST, EMAIL_PORT, EMAIL_USE_TLS, EMAIL_HOST_USER, EMAIL_HOST_PASSWORD, and DEFAULT_FROM_EMAIL.',
+                    id='freshtrack.W005',
+                )
+            )
+    return warnings

@@ -240,15 +240,12 @@ class AuthProvider extends ChangeNotifier {
     _setState(AuthState.idle);
   }
 
-  Future<bool> verifyEmail() async {
+  Future<bool> verifyEmail({String? token}) async {
     _setState(AuthState.loading);
+    _errorMessage = null;
     try {
-      await _authRepository.verifyEmail();
+      await _authRepository.verifyEmail(token: token);
       if (_user != null) {
-        _user = _user!.copyWith(
-          dietType: _user!.dietType,
-        ); // trigger rebuild state
-        // Re-check profile to update values
         _user = await _authRepository.getProfile();
         await _localStorage.saveCachedUser(_user!);
       }

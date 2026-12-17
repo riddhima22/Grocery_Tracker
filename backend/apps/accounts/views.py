@@ -113,9 +113,10 @@ class RegisterView(generics.CreateAPIView):
                 f"Best,\nThe FreshTrack Team"
             )
             from_email = getattr(settings, 'DEFAULT_FROM_EMAIL', 'noreply@freshtrack.app')
-            send_mail(subject, message, from_email, [user.email], fail_silently=True)
+            send_mail(subject, message, from_email, [user.email], fail_silently=False)
+            logger.info(f"Verification email dispatched for user_id={user.id}")
         except Exception as e:
-            logger.warning(f"Failed to send verification email to {user.email}: {e}")
+            logger.error(f"Failed to send verification email for user_id={user.id}: {type(e).__name__}: {e}")
 
         refresh = RefreshToken.for_user(user)
 
@@ -249,10 +250,10 @@ class ForgotPasswordView(APIView):
                     f"Best,\nThe FreshTrack Team"
                 )
                 from_email = getattr(settings, 'DEFAULT_FROM_EMAIL', 'noreply@freshtrack.app')
-                send_mail(subject, message, from_email, [user.email], fail_silently=True)
-                logger.info(f"Password reset token generated and email dispatched for: {email}")
+                send_mail(subject, message, from_email, [user.email], fail_silently=False)
+                logger.info(f"Password reset token generated and email dispatched for user_id={user.id}")
             except Exception as e:
-                logger.warning(f"Failed to send password reset email to {email}: {e}")
+                logger.error(f"Failed to send password reset email for user_id={user.id}: {type(e).__name__}: {e}")
 
         # Always return safe generic response to prevent user enumeration
         return Response({
@@ -385,10 +386,10 @@ class ResendVerificationView(APIView):
                 f"Best,\nThe FreshTrack Team"
             )
             from_email = getattr(settings, 'DEFAULT_FROM_EMAIL', 'noreply@freshtrack.app')
-            send_mail(subject, message, from_email, [user.email], fail_silently=True)
-            logger.info(f"Resent verification email to: {user.email}")
+            send_mail(subject, message, from_email, [user.email], fail_silently=False)
+            logger.info(f"Resent verification email for user_id={user.id}")
         except Exception as e:
-            logger.warning(f"Failed to resend verification email to {user.email}: {e}")
+            logger.error(f"Failed to resend verification email for user_id={user.id}: {type(e).__name__}: {e}")
 
         return Response({
             "success": True,
@@ -399,44 +400,55 @@ class ResendVerificationView(APIView):
 
 def _verify_google_id_token(token_str):
     """
-    Cryptographically verify a Google ID token or Firebase ID token.
+    Cryptographically verify a Google OAuth ID token or Firebase ID token.
     Validates:
     - Signature
-    - Issuer (accounts.google.com or https://accounts.google.com)
-    - Expiration
-    - Audience (if GOOGLE_CLIENT_ID configured in settings)
+    - Issuer (accounts.google.com / https://accounts.google.com, or Firebase securetoken)
+    - Expiration (with 10s clock skew tolerance)
+    - Audience (against GOOGLE_ALLOWED_CLIENT_IDS / GOOGLE_CLIENT_ID)
     """
-    # 1. Try google.oauth2.id_token verification
-    req = google_requests.Request()
-    google_client_id = getattr(settings, 'GOOGLE_CLIENT_ID', None) or None
-
-    if not settings.DEBUG and not google_client_id:
-        logger.error("GOOGLE_CLIENT_ID is not configured in production; failing closed.")
+    if not token_str or not isinstance(token_str, str) or token_str.count('.') != 2:
+        logger.warning("Google identity verification rejected: token is missing or not a valid JWT format.")
         return None
 
-    try:
-        id_info = google_id_token.verify_oauth2_token(
-            token_str,
-            req,
-            audience=google_client_id,
-            clock_skew_in_seconds=10
-        )
-        issuer = id_info.get('iss')
-        if issuer not in ['accounts.google.com', 'https://accounts.google.com']:
-            raise ValueError(f"Invalid Google token issuer: {issuer}")
-        return id_info
-    except Exception as e:
-        logger.debug(f"google.oauth2 verification failed: {e}")
+    req = google_requests.Request()
+    allowed_client_ids = list(getattr(settings, 'GOOGLE_ALLOWED_CLIENT_IDS', []) or [])
+    google_client_id = getattr(settings, 'GOOGLE_CLIENT_ID', None) or None
+    if google_client_id and google_client_id not in allowed_client_ids:
+        allowed_client_ids.append(google_client_id)
 
-    # 2. Try Firebase Admin verification if configured
+    # 1. Try google.oauth2.id_token verification when client ID is configured (or in DEBUG)
+    if allowed_client_ids or settings.DEBUG:
+        try:
+            id_info = google_id_token.verify_oauth2_token(
+                token_str,
+                req,
+                audience=None,
+                clock_skew_in_seconds=10,
+            )
+            issuer = id_info.get('iss')
+            if issuer not in ('accounts.google.com', 'https://accounts.google.com'):
+                raise ValueError(f"Invalid Google token issuer: {issuer}")
+
+            aud = id_info.get('aud')
+            if allowed_client_ids and aud not in allowed_client_ids:
+                raise ValueError(f"Audience mismatch (aud={aud})")
+
+            return id_info
+        except Exception as e:
+            logger.warning(f"Google OAuth ID token verification failed: {type(e).__name__}: {e}")
+    else:
+        logger.error("GOOGLE_CLIENT_ID is not configured in production; cannot verify Google OAuth ID tokens.")
+
+    # 2. Try Firebase Admin verification if configured (supports Firebase ID tokens)
     try:
-        import firebase_admin
-        from firebase_admin import auth as firebase_auth
-        if getattr(firebase_admin, '_apps', None):
+        from apps.notifications.services import get_or_initialize_firebase
+        if get_or_initialize_firebase():
+            from firebase_admin import auth as firebase_auth
             decoded = firebase_auth.verify_id_token(token_str)
             return decoded
     except Exception as e:
-        logger.debug(f"Firebase token verification failed: {e}")
+        logger.warning(f"Firebase ID token verification failed: {type(e).__name__}: {e}")
 
     return None
 

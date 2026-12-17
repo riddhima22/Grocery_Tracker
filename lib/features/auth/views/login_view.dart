@@ -16,6 +16,7 @@ import '../../../core/widgets/app_button.dart';
 import '../../../core/widgets/app_text_field.dart';
 import '../../../core/widgets/app_error_banner.dart';
 import '../../../core/utils/validators.dart';
+import '../../../core/utils/app_logger.dart';
 import '../../../core/extensions/responsive_context_extension.dart';
 
 class LoginView extends StatefulWidget {
@@ -59,51 +60,71 @@ class _LoginViewState extends State<LoginView> {
     }
   }
 
+  static const String _googleWebClientId =
+      '956872126739-4pj0hinm116vfet5f5d3ft5pukdtm12p.apps.googleusercontent.com';
+
   Future<void> _handleGoogleSignIn() async {
     try {
       final GoogleSignIn googleSignIn = GoogleSignIn(
         scopes: ['email', 'profile'],
+        serverClientId: _googleWebClientId,
       );
       final GoogleSignInAccount? account = await googleSignIn.signIn();
-      if (account != null) {
-        final GoogleSignInAuthentication authDetails =
-            await account.authentication;
-        final token =
-            authDetails.idToken ??
-            authDetails.accessToken ??
-            'mock_google_token';
+      if (account == null) return;
 
-        // Synchronize with Firebase Auth
-        try {
-          final fb_auth.OAuthCredential credential =
-              fb_auth.GoogleAuthProvider.credential(
-                accessToken: authDetails.accessToken,
-                idToken: authDetails.idToken,
-              );
-          await fb_auth.FirebaseAuth.instance.signInWithCredential(credential);
-        } catch (fbError) {
-          debugPrint('Firebase sign in sync note: $fbError');
-        }
+      final GoogleSignInAuthentication authDetails =
+          await account.authentication;
+      final String? idToken = authDetails.idToken;
 
-        if (!mounted) return;
-        final authProvider = context.read<AuthProvider>();
-        final success = await authProvider.loginWithGoogle(
-          token: token,
-          email: account.email,
-          name: account.displayName,
+      if (idToken == null || idToken.isEmpty) {
+        AppLogger.error(
+          'Google Sign-In succeeded but returned null/empty idToken (check Web OAuth client ID & SHA fingerprints).',
         );
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Google Sign-In could not obtain an identity token. Please try again.',
+              ),
+            ),
+          );
+        }
+        return;
+      }
 
-        if (success && mounted) {
-          context.read<ScanProvider>().resetState();
-          final onboarding = context.read<OnboardingProvider>();
-          if (!onboarding.onboardingComplete) {
-            Navigator.pushReplacementNamed(context, AppRoutes.onboarding);
-          } else {
-            Navigator.pushReplacementNamed(context, AppRoutes.home);
-          }
+      AppLogger.info('Google OAuth idToken obtained; syncing Firebase & authenticating with backend.');
+
+      // Synchronize with Firebase Auth (non-blocking if already synced)
+      try {
+        final fb_auth.OAuthCredential credential =
+            fb_auth.GoogleAuthProvider.credential(
+              accessToken: authDetails.accessToken,
+              idToken: idToken,
+            );
+        await fb_auth.FirebaseAuth.instance.signInWithCredential(credential);
+      } catch (fbError) {
+        AppLogger.warning('Firebase sign-in sync note: $fbError');
+      }
+
+      if (!mounted) return;
+      final authProvider = context.read<AuthProvider>();
+      final success = await authProvider.loginWithGoogle(
+        token: idToken,
+        email: account.email,
+        name: account.displayName,
+      );
+
+      if (success && mounted) {
+        context.read<ScanProvider>().resetState();
+        final onboarding = context.read<OnboardingProvider>();
+        if (!onboarding.onboardingComplete) {
+          Navigator.pushReplacementNamed(context, AppRoutes.onboarding);
+        } else {
+          Navigator.pushReplacementNamed(context, AppRoutes.home);
         }
       }
     } catch (e) {
+      AppLogger.error('Google Sign-In error', e);
       if (mounted) {
         ScaffoldMessenger.of(
           context,

@@ -11,6 +11,8 @@ import '../../../config/app_text_styles.dart';
 import '../../../config/app_routes.dart';
 import '../../../core/widgets/app_scaffold.dart';
 import '../../../core/widgets/app_button.dart';
+import '../../../core/widgets/app_text_field.dart';
+import '../../../core/widgets/app_error_banner.dart';
 import '../../../core/extensions/responsive_context_extension.dart';
 
 class VerifyEmailView extends StatefulWidget {
@@ -21,6 +23,7 @@ class VerifyEmailView extends StatefulWidget {
 }
 
 class _VerifyEmailViewState extends State<VerifyEmailView> {
+  final _tokenController = TextEditingController();
   int _countdown = 30;
   Timer? _timer;
 
@@ -33,6 +36,7 @@ class _VerifyEmailViewState extends State<VerifyEmailView> {
   @override
   void dispose() {
     _timer?.cancel();
+    _tokenController.dispose();
     super.dispose();
   }
 
@@ -65,7 +69,8 @@ class _VerifyEmailViewState extends State<VerifyEmailView> {
 
   Future<void> _checkStatus() async {
     final auth = context.read<AuthProvider>();
-    final verified = await auth.verifyEmail();
+    final code = _tokenController.text.trim();
+    final verified = await auth.verifyEmail(token: code.isNotEmpty ? code : null);
     if (verified && mounted) {
       final onboarding = context.read<OnboardingProvider>();
       if (!onboarding.onboardingComplete) {
@@ -134,16 +139,27 @@ class _VerifyEmailViewState extends State<VerifyEmailView> {
               ),
               AppGap.md(context),
               Text(
-                'Please verify your email address to unlock FreshTrack features.',
+                'Enter the verification code from your email below, or tap the button if you already verified.',
                 style: AppTextStyles.bodyMedium(
                   context,
                 ).copyWith(color: AppColors.textSecondary),
                 textAlign: TextAlign.center,
               ),
-              AppGap.xl(context),
+              AppGap.md(context),
+              AppErrorBanner(
+                errorMessage: auth.errorMessage,
+                onClose: () => auth.clearErrors(),
+              ),
+              AppTextField(
+                controller: _tokenController,
+                label: 'Verification Code',
+                hint: 'Paste verification code from email',
+                prefixIcon: const Icon(Icons.verified_user_outlined),
+              ),
+              AppGap.lg(context),
 
               AppButton(
-                text: 'I have verified my email',
+                text: 'Verify Email',
                 onPressed: _checkStatus,
               ),
               AppGap.xs(context),
