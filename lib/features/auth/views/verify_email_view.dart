@@ -40,6 +40,10 @@ class _VerifyEmailViewState extends State<VerifyEmailView> {
     _countdown = 30;
     _timer?.cancel();
     _timer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) {
+        t.cancel();
+        return;
+      }
       if (_countdown == 0) {
         setState(() {
           _timer?.cancel();
@@ -81,17 +85,18 @@ class _VerifyEmailViewState extends State<VerifyEmailView> {
     return AppScaffold(
       isLoading: auth.isLoading,
       body: Center(
-        child: Container(
-          constraints: BoxConstraints(maxWidth: AppConstraints.formMaxWidth),
+        child: SingleChildScrollView(
           padding: EdgeInsets.symmetric(
             horizontal: AppSpacing.pageHorizontal(context),
             vertical: AppSpacing.pageVertical(context),
           ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              const Spacer(),
+          child: Container(
+            constraints: BoxConstraints(maxWidth: AppConstraints.formMaxWidth),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                AppGap.lg(context),
               Container(
                 width: iconBoxSize,
                 height: iconBoxSize,
@@ -135,7 +140,7 @@ class _VerifyEmailViewState extends State<VerifyEmailView> {
                 ).copyWith(color: AppColors.textSecondary),
                 textAlign: TextAlign.center,
               ),
-              const Spacer(),
+              AppGap.xl(context),
 
               AppButton(
                 text: 'I have verified my email',
@@ -173,6 +178,7 @@ class _VerifyEmailViewState extends State<VerifyEmailView> {
             ],
           ),
         ),
+      ),
       ),
     );
   }

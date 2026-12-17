@@ -21,6 +21,14 @@ class RecipeProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  void reset() {
+    _recipes = [];
+    _isLoading = false;
+    _errorMessage = null;
+    _filter = 'all';
+    notifyListeners();
+  }
+
   Future<void> fetchRecipes() async {
     _isLoading = true;
     _errorMessage = null;

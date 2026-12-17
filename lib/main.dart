@@ -11,6 +11,7 @@ import 'config/app_pages.dart';
 import 'config/app_theme.dart';
 import 'config/app_navigation.dart';
 
+import 'core/theme/theme_provider.dart';
 import 'features/auth/providers/auth_provider.dart';
 import 'features/onboarding/providers/onboarding_provider.dart';
 import 'features/kitchen/providers/kitchen_provider.dart';
@@ -43,22 +44,19 @@ void main() async {
     debugPrint('Firebase/Notification initialization failed: $e');
   }
 
+  final themeProvider = ThemeProvider();
+  await themeProvider.loadThemeMode();
+
   // Enforce vertical portrait orientation only
   await SystemChrome.setPreferredOrientations([
     DeviceOrientation.portraitUp,
     DeviceOrientation.portraitDown,
   ]);
 
-  SystemChrome.setSystemUIOverlayStyle(
-    const SystemUiOverlayStyle(
-      statusBarColor: Colors.transparent,
-      statusBarIconBrightness: Brightness.light,
-    ),
-  );
-
   runApp(
     MultiProvider(
       providers: [
+        ChangeNotifierProvider.value(value: themeProvider),
         ChangeNotifierProvider(create: (_) => AuthProvider()),
         ChangeNotifierProvider(create: (_) => OnboardingProvider()),
         ChangeNotifierProvider(create: (_) => KitchenProvider()),
@@ -77,15 +75,26 @@ class MyApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'FreshTrack',
-      debugShowCheckedModeBanner: false,
-      theme: AppTheme.dark,
-      navigatorKey: AppNavigation.navigatorKey,
-      initialRoute: AppRoutes.splash,
-      routes: AppPages.routes,
-      // Localization defaults
-      locale: const Locale('en', 'IN'),
+    AppNavigation.onResetUserProviders = () {
+      context.read<KitchenProvider>().reset();
+      context.read<RecipeProvider>().reset();
+      context.read<GroceryListProvider>().reset();
+      context.read<MealProvider>().reset();
+      context.read<ScanProvider>().clearImages();
+    };
+    return Consumer<ThemeProvider>(
+      builder: (context, themeProvider, _) => MaterialApp(
+        title: 'FreshTrack',
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.light,
+        darkTheme: AppTheme.dark,
+        themeMode: themeProvider.themeMode,
+        navigatorKey: AppNavigation.navigatorKey,
+        initialRoute: AppRoutes.splash,
+        routes: AppPages.routes,
+        // Localization defaults
+        locale: const Locale('en', 'IN'),
+      ),
     );
   }
 }

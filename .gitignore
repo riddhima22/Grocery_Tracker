@@ -90,5 +90,9 @@ app.*.map.json
 .gradle/
 local.properties
 
+# Generated APKs & Release Folders
+*.apk
+releases/
+
 venv/
 backend/venv/

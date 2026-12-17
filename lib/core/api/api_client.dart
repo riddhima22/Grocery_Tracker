@@ -4,10 +4,13 @@ import 'package:flutter/foundation.dart';
 import 'api_endpoints.dart';
 import 'api_error_mapper.dart';
 import 'token_refresh_manager.dart';
+import '../services/local_storage_service.dart';
+import '../services/offline_sync_service.dart';
 import '../services/secure_storage_service.dart';
 import '../utils/app_logger.dart';
 import '../../config/app_navigation.dart';
 import '../../config/app_routes.dart';
+import '../../data/local/cache_manager.dart';
 
 class ApiClient {
   static final ApiClient _instance = ApiClient._internal();
@@ -89,6 +92,10 @@ class ApiClient {
         'Session expired permanently. Clearing credentials and redirecting to Login screen...',
       );
       await SecureStorageService().clearTokens();
+      await LocalStorageService().clearCachedUser();
+      await CacheManager().clearCache();
+      await OfflineSyncService().clearQueue();
+      AppNavigation.onResetUserProviders?.call();
       AppNavigation.toAndRemoveUntil(AppRoutes.login);
     } finally {
       // Release lock after navigation delay

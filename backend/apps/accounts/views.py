@@ -32,8 +32,60 @@ APPLE_KEYS_URL = "https://appleid.apple.com/auth/keys"
 _apple_keys_cache = None
 
 
+class AuthRateThrottle(UserRateThrottle):
+    rate = '10/minute'
+
+
 class RegisterThrottle(UserRateThrottle):
     rate = '5/minute'
+
+
+def _cleanup_user_media(user):
+    """Best-effort cleanup of uploaded user media files on account deletion."""
+    from django.core.files.storage import default_storage
+
+    for ext in ('.jpg', '.jpeg', '.png', '.webp'):
+        avatar_path = f"avatars/{user.id}{ext}"
+        try:
+            if default_storage.exists(avatar_path):
+                default_storage.delete(avatar_path)
+        except Exception as e:
+            logger.warning(f"Failed to delete avatar {avatar_path}: {e}")
+
+    try:
+        from apps.scans.models import ScanImage
+        for scan_img in ScanImage.objects.filter(scan_session__user=user):
+            if scan_img.image and scan_img.image.name:
+                try:
+                    scan_img.image.delete(save=False)
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
+    try:
+        from apps.meals.models import MealLog
+        for meal in MealLog.objects.filter(user=user):
+            if meal.image and meal.image.name:
+                try:
+                    meal.image.delete(save=False)
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
+
+def _revoke_user_refresh_tokens(user):
+    """Blacklist all outstanding SimpleJWT refresh tokens for a user."""
+    try:
+        from rest_framework_simplejwt.token_blacklist.models import (
+            BlacklistedToken,
+            OutstandingToken,
+        )
+        for token in OutstandingToken.objects.filter(user=user):
+            BlacklistedToken.objects.get_or_create(token=token)
+    except Exception as e:
+        logger.warning(f"Failed to revoke refresh tokens for user {user.id}: {e}")
 
 
 class RegisterView(generics.CreateAPIView):
@@ -148,6 +200,8 @@ class MeView(APIView):
         """Secure account deletion endpoint."""
         user = request.user
         logger.info(f"Account deletion initiated for user: {user.email} (id: {user.id})")
+        _revoke_user_refresh_tokens(user)
+        _cleanup_user_media(user)
         user.delete()
         return Response({
             "success": True,
@@ -162,6 +216,8 @@ class DeleteAccountView(APIView):
     def delete(self, request):
         user = request.user
         logger.info(f"Account deletion via /profile/account/ for user: {user.email}")
+        _revoke_user_refresh_tokens(user)
+        _cleanup_user_media(user)
         user.delete()
         return Response({
             "success": True,
@@ -172,6 +228,7 @@ class DeleteAccountView(APIView):
 class ForgotPasswordView(APIView):
     authentication_classes = ()
     permission_classes = (AllowAny,)
+    throttle_classes = [AuthRateThrottle]
 
     def post(self, request):
         serializer = PasswordResetSerializer(data=request.data)
@@ -208,6 +265,7 @@ class ForgotPasswordView(APIView):
 class ResetPasswordView(APIView):
     authentication_classes = ()
     permission_classes = (AllowAny,)
+    throttle_classes = [AuthRateThrottle]
 
     def post(self, request):
         serializer = PasswordResetConfirmSerializer(data=request.data)
@@ -226,9 +284,10 @@ class ResetPasswordView(APIView):
         user.set_password(new_password)
         user.save(update_fields=['password'])
 
-        # Mark token as used
+        # Mark token as used and revoke existing sessions
         reset_token.is_used = True
         reset_token.save(update_fields=['is_used'])
+        _revoke_user_refresh_tokens(user)
 
         logger.info(f"Password reset successful for user: {user.email}")
         return Response({
@@ -351,6 +410,10 @@ def _verify_google_id_token(token_str):
     req = google_requests.Request()
     google_client_id = getattr(settings, 'GOOGLE_CLIENT_ID', None) or None
 
+    if not settings.DEBUG and not google_client_id:
+        logger.error("GOOGLE_CLIENT_ID is not configured in production; failing closed.")
+        return None
+
     try:
         id_info = google_id_token.verify_oauth2_token(
             token_str,
@@ -423,6 +486,10 @@ def _verify_apple_identity_token(token_str):
         public_key = RSAAlgorithm.from_jwk(json.dumps(matching_key))
         apple_client_id = getattr(settings, 'APPLE_CLIENT_ID', None) or None
 
+        if not settings.DEBUG and not apple_client_id:
+            logger.error("APPLE_CLIENT_ID is not configured in production; failing closed.")
+            return None
+
         payload = jwt.decode(
             token_str,
             public_key,
@@ -444,7 +511,7 @@ def _verify_apple_identity_token(token_str):
 class GoogleLoginView(APIView):
     authentication_classes = ()
     permission_classes = (AllowAny,)
-    throttle_classes = ()
+    throttle_classes = [AuthRateThrottle]
 
     def post(self, request):
         token = request.data.get('token')
@@ -469,8 +536,8 @@ class GoogleLoginView(APIView):
                 "error": "Google token does not contain an email address."
             }, status=status.HTTP_401_UNAUTHORIZED)
 
-        # Ensure email is verified by Google
-        if not id_info.get('email_verified', True):
+        # Ensure email is explicitly verified by Google (fail closed)
+        if id_info.get('email_verified') is not True:
             return Response({
                 "success": False,
                 "error": "Google account email is not verified."
@@ -486,8 +553,14 @@ class GoogleLoginView(APIView):
             }
         )
         if created:
+            user.set_unusable_password()
             user.email_verified = True
-            user.save(update_fields=['email_verified'])
+            user.save(update_fields=['password', 'email_verified'])
+        elif not user.email_verified:
+            # Prevent pre-account takeover of unverified password signups
+            user.set_unusable_password()
+            user.email_verified = True
+            user.save(update_fields=['password', 'email_verified'])
 
         refresh = RefreshToken.for_user(user)
         return Response({
@@ -506,7 +579,7 @@ class GoogleLoginView(APIView):
 class AppleLoginView(APIView):
     authentication_classes = ()
     permission_classes = (AllowAny,)
-    throttle_classes = ()
+    throttle_classes = [AuthRateThrottle]
 
     def post(self, request):
         token = request.data.get('token')
@@ -533,6 +606,11 @@ class AppleLoginView(APIView):
 
         # Use token's verified email if present; fallback to stable private relay sub email
         email = payload.get('email')
+        if email and payload.get('email_verified') not in (True, 'true'):
+            return Response({
+                "success": False,
+                "error": "Apple account email is not verified."
+            }, status=status.HTTP_401_UNAUTHORIZED)
         if not email:
             email = f"apple_{sub[:12]}@privaterelay.appleid.com"
 
@@ -546,8 +624,13 @@ class AppleLoginView(APIView):
             }
         )
         if created:
+            user.set_unusable_password()
             user.email_verified = True
-            user.save(update_fields=['email_verified'])
+            user.save(update_fields=['password', 'email_verified'])
+        elif not user.email_verified:
+            user.set_unusable_password()
+            user.email_verified = True
+            user.save(update_fields=['password', 'email_verified'])
 
         refresh = RefreshToken.for_user(user)
         return Response({

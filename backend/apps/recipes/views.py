@@ -65,6 +65,20 @@ class RecipeViewSet(viewsets.ReadOnlyModelViewSet):
         elif not isinstance(user_allergies, list):
             user_allergies = list(user_allergies)
 
+        ALLERGEN_SYNONYMS = {
+            'dairy': {'dairy', 'milk', 'cheese', 'butter', 'yogurt', 'curd', 'cream', 'paneer', 'ghee', 'whey'},
+            'milk': {'dairy', 'milk', 'cheese', 'butter', 'yogurt', 'curd', 'cream', 'paneer', 'ghee', 'whey'},
+            'gluten': {'gluten', 'wheat', 'bread', 'flour', 'pasta', 'barley', 'rye', 'maida', 'atta', 'semolina'},
+            'wheat': {'gluten', 'wheat', 'bread', 'flour', 'pasta', 'maida', 'atta'},
+            'nut': {'nut', 'nuts', 'almond', 'cashew', 'walnut', 'pistachio', 'hazelnut', 'pecan', 'macadamia'},
+            'tree nut': {'nut', 'nuts', 'almond', 'cashew', 'walnut', 'pistachio', 'hazelnut', 'pecan', 'macadamia'},
+            'peanut': {'peanut', 'peanuts', 'groundnut'},
+            'egg': {'egg', 'eggs', 'mayonnaise'},
+            'soy': {'soy', 'soya', 'tofu', 'edamame', 'soy sauce', 'tempeh'},
+            'seafood': {'fish', 'shrimp', 'prawn', 'crab', 'lobster', 'salmon', 'tuna', 'seafood', 'shellfish'},
+            'shellfish': {'shrimp', 'prawn', 'crab', 'lobster', 'shellfish', 'mussel', 'clam'},
+        }
+
         if user_allergies:
             allergen_keywords = set()
             for a in user_allergies:
@@ -75,6 +89,9 @@ class RecipeViewSet(viewsets.ReadOnlyModelViewSet):
                         allergen_keywords.add(cleaned[:-1])
                     else:
                         allergen_keywords.add(cleaned + 's')
+                    for syn_key, syn_vals in ALLERGEN_SYNONYMS.items():
+                        if syn_key in cleaned or cleaned in syn_vals:
+                            allergen_keywords.update(syn_vals)
 
             safe_groceries = []
             for item in grocery_data:
@@ -85,10 +102,13 @@ class RecipeViewSet(viewsets.ReadOnlyModelViewSet):
                 )
                 if not is_allergic:
                     safe_groceries.append(item)
-            if safe_groceries:
-                grocery_data = safe_groceries
-            else:
+            if not safe_groceries:
                 logger.warning(f"All available groceries matched user allergies: {user_allergies}")
+                return Response({
+                    "success": False,
+                    "error": "No allergy-safe ingredients remain in your kitchen to generate recipes."
+                }, status=400)
+            grocery_data = safe_groceries
 
         # 3. Sort so expiring items (lowest days) are prioritized first
         grocery_data.sort(key=lambda x: x["days_to_expiry"])
@@ -110,6 +130,15 @@ class RecipeViewSet(viewsets.ReadOnlyModelViewSet):
         fitness_goal = request.data.get('fitness_goal') or getattr(user, 'fitness_goal', 'Balanced')
         strict_pantry_only = request.data.get('strict_pantry_only', True)
 
+        try:
+            household_size = int(request.data.get('household_size', user.household_size))
+            max_prep_time_mins = int(request.data.get('max_prep_time_mins', 60))
+        except (ValueError, TypeError):
+            return Response(
+                {"success": False, "error": "household_size and max_prep_time_mins must be valid integers."},
+                status=400,
+            )
+
         preferences = {
             "diet_type": request.data.get('diet_type', user.diet_type),
             "cuisine_pref": request.data.get('cuisine_pref', user.cuisine_pref or "Indian"),
@@ -117,8 +146,8 @@ class RecipeViewSet(viewsets.ReadOnlyModelViewSet):
             "fitness_goal": fitness_goal,
             "strict_pantry_only": strict_pantry_only,
             "expiring_only": expiring_only,
-            "household_size": int(request.data.get('household_size', user.household_size)),
-            "max_prep_time_mins": int(request.data.get('max_prep_time_mins', 60)),
+            "household_size": household_size,
+            "max_prep_time_mins": max_prep_time_mins,
             "meal_type": request.data.get('meal_type', 'any')
         }
 

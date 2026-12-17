@@ -147,7 +147,6 @@ class ScanSessionViewSet(viewsets.ReadOnlyModelViewSet):
                 "error": {
                     "code": "TASK_DISPATCH_FAILED",
                     "message": "Scan image upload succeeded, but background processing could not be queued. Please try again.",
-                    "details": str(queue_err),
                     "session_id": str(session.id),
                 }
             }, status=status.HTTP_503_SERVICE_UNAVAILABLE, headers={"X-Correlation-ID": correlation_id})

@@ -280,6 +280,10 @@ class QuantityStepper extends StatelessWidget {
           ],
         ),
       ),
-    );
+    ).whenComplete(() {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        controller.dispose();
+      });
+    });
   }
 }

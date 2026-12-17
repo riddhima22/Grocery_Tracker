@@ -1,12 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'dart:math' as math;
 import '../providers/auth_provider.dart';
 import '../../onboarding/providers/onboarding_provider.dart';
+import '../../../core/theme/app_colors.dart';
 import '../../../config/app_colors.dart';
 import '../../../config/app_spacing.dart';
-import '../../../config/app_radius.dart';
-import '../../../config/app_icon_sizes.dart';
 import '../../../config/app_text_styles.dart';
 import '../../../config/app_routes.dart';
 import '../../../config/app_pages.dart';
@@ -19,63 +17,34 @@ class SplashView extends StatefulWidget {
   State<SplashView> createState() => _SplashViewState();
 }
 
-class _SplashViewState extends State<SplashView>
-    with SingleTickerProviderStateMixin {
-  late AnimationController _controller;
-  late Animation<double> _rotationAnim;
-  late Animation<double> _pulseAnim;
-  late Animation<double> _particleAnim;
-  late List<Offset> _particlePositions;
-
+class _SplashViewState extends State<SplashView> {
   @override
   void initState() {
     super.initState();
-
-    // Single controller drives all animations for better performance
-    _controller = AnimationController(
-      vsync: this,
-      duration: const Duration(seconds: 4),
-    )..repeat();
-
-    // Derived animations from the single controller
-    _rotationAnim = _controller; // Full rotation over 4s
-    _pulseAnim = Tween<double>(begin: 0.0, end: 1.0).animate(
-      CurvedAnimation(
-        parent: _controller,
-        curve: const Interval(0.0, 0.5, curve: Curves.easeInOut),
-      ),
-    );
-    _particleAnim = _controller;
-
-    final random = math.Random();
-    _particlePositions = List.generate(
-      4, // Reduced from 7 to 4 for better performance
-      (index) => Offset(
-        random.nextDouble() * 240.0 - 120.0,
-        random.nextDouble() * 400.0 - 200.0,
-      ),
-    );
-
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _initAndNavigate();
     });
   }
 
+  bool _navigated = false;
+
   Future<void> _initAndNavigate() async {
+    if (_navigated) return;
     final auth = context.read<AuthProvider>();
     final onboarding = context.read<OnboardingProvider>();
 
-    await Future.wait([
-      auth.checkAuthStatus(),
-      onboarding.checkOnboardingStatus(),
-      Future.delayed(const Duration(milliseconds: 200)),
-    ]);
+    try {
+      await Future.wait([
+        auth.checkAuthStatus(),
+        onboarding.checkOnboardingStatus(),
+      ]).timeout(const Duration(seconds: 6));
+    } catch (_) {
+      // Never freeze splash screen if initialization times out or fails
+    }
 
-    if (!mounted) return;
-
-    // Stop animation before navigating to prevent jank during transition
-    _controller.stop();
+    if (!mounted || _navigated) return;
+    _navigated = true;
 
     String targetRoute;
     if (!onboarding.onboardingComplete) {
@@ -119,208 +88,64 @@ class _SplashViewState extends State<SplashView>
   }
 
   @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final double centerLogoBoxSize = context.scaleWidth(200.0);
-    final double ringSizeBase = context.scaleWidth(140.0);
-    final double innerRingSizeBase = context.scaleWidth(100.0);
-    final double logoContainerSize = context.scaleWidth(70.0);
+    final isDark = FreshTrackColors.isDark(context);
+    final double logoSize = context.scaleWidth(150.0);
 
     return Scaffold(
-      body: Container(
-        decoration: const BoxDecoration(gradient: AppColors.splashGradient),
-        child: Stack(
-          children: [
-            // Floating green particles with RepaintBoundary for isolation
-            RepaintBoundary(
-              child: Stack(
-                children: List.generate(4, (index) {
-                  return AnimatedBuilder(
-                    animation: _particleAnim,
-                    builder: (context, child) {
-                      final phase = (index * 2 * math.pi / 4);
-                      final offset =
-                          math.sin(_particleAnim.value * 2 * math.pi + phase) *
-                          15.0;
-                      return Positioned(
-                        left:
-                            context.screenSize.width / 2.0 +
-                            _particlePositions[index].dx,
-                        top:
-                            context.screenSize.height / 2.0 +
-                            _particlePositions[index].dy +
-                            offset,
-                        child: Container(
-                          width: 6.0 + (index % 3) * 2.0,
-                          height: 6.0 + (index % 3) * 2.0,
-                          decoration: BoxDecoration(
-                            color: AppColors.primary.withValues(
-                              alpha: 0.3 + (index % 3) * 0.15,
-                            ),
-                            shape: BoxShape.circle,
-                          ),
+      backgroundColor: FreshTrackColors.background(context),
+      body: SafeArea(
+        child: Center(
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: AppSpacing.lg(context)),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Image.asset(
+                  'assets/branding/freshtrack_basket.png',
+                  width: logoSize,
+                  height: logoSize,
+                  fit: BoxFit.contain,
+                ),
+                AppGap.md(context),
+                RichText(
+                  textAlign: TextAlign.center,
+                  text: TextSpan(
+                    children: [
+                      TextSpan(
+                        text: 'Fresh',
+                        style: AppTextStyles.displayLarge(context).copyWith(
+                          color: isDark
+                              ? Colors.white
+                              : FreshTrackColors.lightTextPrimary,
+                          fontWeight: FontWeight.w800,
                         ),
-                      );
-                    },
-                  );
-                }),
-              ),
+                      ),
+                      TextSpan(
+                        text: 'Track',
+                        style: AppTextStyles.displayLarge(context).copyWith(
+                          color: FreshTrackColors.primary(context),
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                AppGap.xs(context),
+                Text(
+                  'Track Fresh. Waste Less.',
+                  style: AppTextStyles.bodyLarge(context).copyWith(
+                    color: FreshTrackColors.textSecondary(context),
+                    fontWeight: FontWeight.w500,
+                    letterSpacing: 0.4,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                AppGap.xl(context),
+                const _LoadingDots(),
+              ],
             ),
-
-            // Center logo and text
-            Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  // Animated Pulsing Rings & Rotating Logo
-                  SizedBox(
-                    width: centerLogoBoxSize,
-                    height: centerLogoBoxSize,
-                    child: Stack(
-                      alignment: Alignment.center,
-                      children: [
-                        // Outer Pulsing Ring
-                        AnimatedBuilder(
-                          animation: _pulseAnim,
-                          builder: (context, child) {
-                            final pulseVal =
-                                (math.sin(_controller.value * 2 * math.pi) +
-                                    1) /
-                                2;
-                            return Container(
-                              width:
-                                  ringSizeBase +
-                                  (pulseVal * context.scaleWidth(40.0)),
-                              height:
-                                  ringSizeBase +
-                                  (pulseVal * context.scaleWidth(40.0)),
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: AppColors.primary.withValues(
-                                    alpha: 0.15 * (1.0 - pulseVal),
-                                  ),
-                                  width: 2.0,
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                        // Inner Pulsing Ring
-                        AnimatedBuilder(
-                          animation: _pulseAnim,
-                          builder: (context, child) {
-                            final pulseVal =
-                                (math.sin(_controller.value * 2 * math.pi) +
-                                    1) /
-                                2;
-                            return Container(
-                              width:
-                                  innerRingSizeBase +
-                                  (pulseVal * context.scaleWidth(25.0)),
-                              height:
-                                  innerRingSizeBase +
-                                  (pulseVal * context.scaleWidth(25.0)),
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: AppColors.primary.withValues(
-                                    alpha: 0.3 * (1.0 - pulseVal),
-                                  ),
-                                  width: 1.5,
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                        // Rotating 3D Logo (Eco Icon)
-                        AnimatedBuilder(
-                          animation: _rotationAnim,
-                          builder: (context, child) {
-                            final double angle =
-                                _rotationAnim.value * 2 * math.pi;
-                            return Transform(
-                              alignment: Alignment.center,
-                              transform: Matrix4.identity()
-                                ..setEntry(3, 2, 0.002) // perspective mapping
-                                ..rotateY(angle)
-                                ..rotateX(0.15),
-                              child: Container(
-                                width: logoContainerSize,
-                                height: logoContainerSize,
-                                decoration: BoxDecoration(
-                                  gradient: AppColors.primaryGradient,
-                                  borderRadius: BorderRadius.circular(
-                                    AppRadius.card(context),
-                                  ),
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: AppColors.primary.withValues(
-                                        alpha: 0.4,
-                                      ),
-                                      blurRadius: 16,
-                                      offset: const Offset(0, 8),
-                                    ),
-                                  ],
-                                ),
-                                child: Center(
-                                  child: Icon(
-                                    Icons.eco_rounded,
-                                    size: AppIconSizes.lg(context) * 1.25,
-                                    color: AppColors.white,
-                                  ),
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                      ],
-                    ),
-                  ),
-                  AppGap.lg(context),
-
-                  // Wordmark
-                  RichText(
-                    text: TextSpan(
-                      children: [
-                        TextSpan(
-                          text: 'Fresh',
-                          style: AppTextStyles.displayLarge(
-                            context,
-                          ).copyWith(color: AppColors.white),
-                        ),
-                        TextSpan(
-                          text: 'Track',
-                          style: AppTextStyles.displayLarge(
-                            context,
-                          ).copyWith(color: AppColors.primary),
-                        ),
-                      ],
-                    ),
-                  ),
-                  AppGap.xs(context),
-
-                  // Subtitle
-                  Text(
-                    'Smart Grocery Intelligence',
-                    style: AppTextStyles.bodyMedium(context).copyWith(
-                      color: AppColors.textSecondary,
-                      letterSpacing: 0.5,
-                    ),
-                  ),
-                  AppGap.xl(context),
-
-                  // Three loading dots
-                  const _LoadingDots(),
-                ],
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );

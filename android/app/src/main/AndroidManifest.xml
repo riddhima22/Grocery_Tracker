@@ -11,7 +11,7 @@
         android:required="false" />
 
     <application
-        android:label="grocery_track"
+        android:label="FreshTrack"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:usesCleartextTraffic="true"

@@ -4,7 +4,10 @@ import 'package:google_sign_in/google_sign_in.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import '../../../data/models/user_model.dart';
 import '../../../data/repositories/auth_repository.dart';
+import '../../../config/app_navigation.dart';
 import '../../../core/services/local_storage_service.dart';
+import '../../../core/services/offline_sync_service.dart';
+import '../../../data/local/cache_manager.dart';
 import '../../../core/services/notification_service.dart';
 import '../../../core/api/token_refresh_manager.dart';
 import '../../../core/utils/app_logger.dart';
@@ -25,6 +28,13 @@ class AuthProvider extends ChangeNotifier {
   String? get errorMessage => _errorMessage;
   AuthState get state => _state;
   bool get isAuthenticated => _user != null;
+
+  Future<void> _clearAllUserLocalState() async {
+    await _localStorage.clearCachedUser();
+    await CacheManager().clearCache();
+    await OfflineSyncService().clearQueue();
+    AppNavigation.onResetUserProviders?.call();
+  }
 
   void clearErrors() {
     _errorMessage = null;
@@ -81,7 +91,7 @@ class AuthProvider extends ChangeNotifier {
           } else {
             _user = null;
             await _authRepository.logout();
-            await _localStorage.clearCachedUser();
+            await _clearAllUserLocalState();
           }
         } catch (_) {
           _user = null;
@@ -225,7 +235,7 @@ class AuthProvider extends ChangeNotifier {
     try {
       await GoogleSignIn().signOut();
     } catch (_) {}
-    await _localStorage.clearCachedUser();
+    await _clearAllUserLocalState();
     _user = null;
     _setState(AuthState.idle);
   }
@@ -295,7 +305,7 @@ class AuthProvider extends ChangeNotifier {
     _setState(AuthState.loading);
     try {
       await _authRepository.deleteAccount();
-      await _localStorage.clearCachedUser();
+      await _clearAllUserLocalState();
       _user = null;
       _setState(AuthState.idle);
       return true;

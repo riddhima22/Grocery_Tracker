@@ -4,6 +4,10 @@ class AppNavigation {
   static final GlobalKey<NavigatorState> navigatorKey =
       GlobalKey<NavigatorState>();
 
+  /// Optional callback registered at app root to clear all user-scoped
+  /// in-memory providers on logout, account deletion, or session expiry.
+  static VoidCallback? onResetUserProviders;
+
   static BuildContext get context => navigatorKey.currentContext!;
 
   static Future<dynamic>? to(String routeName, {Object? arguments}) {

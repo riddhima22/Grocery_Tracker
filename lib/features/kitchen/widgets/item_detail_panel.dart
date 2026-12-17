@@ -163,7 +163,11 @@ class _ItemDetailPanelState extends State<ItemDetailPanel> {
           ),
         ],
       ),
-    );
+    ).whenComplete(() {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        controller.dispose();
+      });
+    });
   }
 
   Future<void> _consumeAll() async {

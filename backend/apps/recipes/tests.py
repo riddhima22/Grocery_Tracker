@@ -240,3 +240,25 @@ class RecipeAPITests(APITestCase):
         sent_names = [item['name'].lower() for item in sent_groceries]
         self.assertNotIn("peanut butter", sent_names)
 
+    def test_generate_rejects_invalid_integer_preferences_with_400(self):
+        response = self.client.post(
+            self.generate_url,
+            {"household_size": "not-a-number"},
+            format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(response.data['success'])
+
+    @patch('apps.recipes.views.AIService')
+    def test_allergy_restriction_fails_closed_when_all_items_allergic(self, MockAIService):
+        """If all pantry items match user's allergies (including dairy->paneer synonym), return 400 and NEVER invoke AI."""
+        response = self.client.post(
+            self.generate_url,
+            {"allergies": ["tomato", "dairy"]},
+            format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(response.data['success'])
+        MockAIService.return_value.generate_recipes.assert_not_called()
+
+

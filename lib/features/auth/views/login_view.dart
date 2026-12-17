@@ -5,10 +5,9 @@ import 'package:google_sign_in/google_sign_in.dart';
 import '../providers/auth_provider.dart';
 import '../../onboarding/providers/onboarding_provider.dart';
 import '../../scan/providers/scan_provider.dart';
+import '../../../core/theme/app_colors.dart';
 import '../../../config/app_colors.dart';
 import '../../../config/app_spacing.dart';
-import '../../../config/app_radius.dart';
-import '../../../config/app_icon_sizes.dart';
 import '../../../config/app_constraints.dart';
 import '../../../config/app_text_styles.dart';
 import '../../../config/app_routes.dart';
@@ -133,25 +132,15 @@ class _LoginViewState extends State<LoginView> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Mini Logo
+                  // Official FreshTrack Logo
                   Center(
-                    child: Container(
-                      width: logoBoxSize,
-                      height: logoBoxSize,
-                      decoration: BoxDecoration(
-                        color: AppColors.card,
-                        borderRadius: BorderRadius.circular(
-                          AppRadius.card(context),
-                        ),
-                        border: Border.all(color: AppColors.cardBorder),
-                      ),
-                      child: Center(
-                        child: Icon(
-                          Icons.eco_rounded,
-                          size: AppIconSizes.lg(context),
-                          color: AppColors.primary,
-                        ),
-                      ),
+                    child: Image.asset(
+                      FreshTrackColors.isDark(context)
+                          ? 'assets/branding/freshtrack_logo_dark.png'
+                          : 'assets/branding/freshtrack_logo.png',
+                      width: logoBoxSize * 1.75,
+                      height: logoBoxSize * 1.75,
+                      fit: BoxFit.contain,
                     ),
                   ),
                   AppGap.md(context),

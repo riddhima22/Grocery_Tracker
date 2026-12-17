@@ -1,162 +1,111 @@
-# FreshTrack — Smart Pantry & Grocery Expiry Tracker
+# FreshTrack (Grocery Track) — Smart Pantry & Grocery Expiry Tracker
 
-FreshTrack is an AI-powered smart kitchen management system that eliminates food waste by tracking pantry inventory, predicting expiration dates, inferring meal consumption, looking up barcode products, generating personalized recipes from expiring ingredients, and scheduling push notification alerts.
-
----
-
-## 🌟 Key Features
-
-1. **Closed-Loop Meal Logging & Pantry Deduction**
-   - Take a photo of your meal or enter a natural language description (e.g. *"I cooked chicken curry with rice and tomatoes"*).
-   - Multimodal Gemini AI infers ingredient candidates and matches them against active pantry items.
-   - Explicit confirmation UI lets you inspect candidate items and tweak quantities before atomic, row-locked pantry deduction.
-   - Auto-deduction when marking recipes as cooked.
-
-2. **Barcode Product Lookup**
-   - Live barcode scanning using `mobile_scanner`.
-   - Server-side integration with **Open Food Facts API v2** plus local user pantry history fallback.
-   - Pre-fills item forms with product name, brand, category, unit, calories, and allergens.
-
-3. **Smart Expiry Tracking & Shelf Life Prediction**
-   - Temperature, humidity, storage zone, and ripeness aware prediction engine.
-   - Color-coded freshness statuses (`fresh`, `expiring`, `expired`).
-   - Daily Celery beat push notification alerts at 3 days and 1 day prior to expiration.
-
-4. **AI Recipe Generator**
-   - Chef-level recipe generation prioritizing near-expiry pantry items.
-   - Takes diet preferences, household size, and allergen warnings into account.
-
-5. **Grocery List Replenishment**
-   - Smart replenishment list generation based on consumption history and low stock levels.
-   - One-tap "Mark Purchased" moves items directly into kitchen inventory.
+FreshTrack (repository: `grocery_track`) is an AI-powered smart kitchen management platform consisting of a **Flutter** mobile application and a **Django REST Framework + Celery + Redis** backend. It tracks pantry inventory, predicts shelf life, scans multi-item grocery photos and barcodes, infers meal ingredients, generates zero-waste recipes, and dispatches expiry push notifications via Firebase Cloud Messaging (FCM).
 
 ---
 
-## 🏗️ Architecture & Monorepo Structure
+## Key Features
 
-```
+1. **Asynchronous Multi-Item Vision Scanning (`apps.scans` & `features/scan`)**
+   - Upload 1–10 grocery or receipt photos (`POST /api/v1/scans/sessions/` → `HTTP 202 Accepted`).
+   - Background Celery worker preprocesses images (EXIF auto-orientation, 1280px downscaling, CLAHE dark enhancement, overlapping detail crops for high-res images), runs single-pass Google Cloud Vision OCR/object localization, and invokes multimodal AI (`OpenAI` primary, `Gemini` fallback).
+   - Smart unit classification, printed vs. estimated expiry separation, and deduplication across crops.
+2. **Closed-Loop Meal Logging & Pantry Deduction (`apps.meals` & `features/meals`)**
+   - Log a meal by photo or text; AI infers ingredients and matches them to pantry stock.
+   - Row-locked (`select_for_update`), idempotent pantry deduction upon confirmation.
+3. **Barcode Product Lookup (`apps.groceries` & `BarcodeScannerView`)**
+   - Live barcode scanning via `mobile_scanner`, backed by user pantry history + Open Food Facts API v2.
+4. **Smart Expiry Tracking & Shelf-Life Prediction (`apps.groceries` & `features/kitchen`)**
+   - Storage-zone-aware (`fridge`, `freezer`, `pantry`, `counter`, `cabinet`, `basket`, `spice`) shelf-life engine.
+   - Daily Celery Beat alerts (`send_expiry_alerts_task`) at 3 days and 1 day before expiry via FCM.
+5. **AI Zero-Waste Recipe Generator (`apps.recipes` & `features/recipes`)**
+   - Prioritizes near-expiry items, respects diet/allergies/fitness goals, and deducts ingredients on "Mark Cooked".
+6. **Smart Replenishment Grocery Lists (`apps.grocery_lists` & `features/grocery_list`)**
+   - Auto-suggests finished, low-stock, and frequently consumed items; "Mark Purchased" atomically moves items into kitchen inventory.
+
+---
+
+## Project Structure
+
+```text
 grocery_track/
-├── lib/                          # Flutter Mobile Application (Material 3 + Provider)
-│   ├── config/                   # Design tokens, routing, theme
-│   ├── core/                     # API client, services (scanner, notifications, storage)
-│   ├── data/                     # REST Repositories & Data Models
-│   └── features/                 # Feature-first modules
-│       ├── auth/                 # Sign-in, sign-up, verification
-│       ├── dashboard/            # Health analytics, expiry alert banner, AI search
-│       ├── groceries/            # Pantry inventory, zone breakdown
-│       ├── meals/                # Meal photo logging & confirmation UI
-│       ├── recipes/              # Chef recipe generation & cook workflow
-│       ├── grocery_list/         # Replenishment list
-│       └── scan/                 # Receipt/Produce image scan & Barcode scanner
-│
-├── backend/                      # Django REST Framework API
-│   ├── apps/
-│   │   ├── accounts/             # Custom User model, SimpleJWT Auth
-│   │   ├── groceries/            # Pantry items, deduction service, Open Food Facts lookup
-│   │   ├── meals/                # MealLog, MealIngredientCandidate, AI inference
-│   │   ├── recipes/              # AI recipe generation & cook deduction
-│   │   ├── grocery_lists/        # Replenishment lists & pantry integration
-│   │   ├── notifications/        # FCM token registration & Celery beat expiry alerts
-│   │   └── scans/                # Multimodal receipt/produce scan sessions
-│   ├── integrations/
-│   │   ├── ai/                   # AIService facade, Gemini & OpenAI clients, schemas, prompts
-│   │   └── ocr/                  # Vision OCR & date extraction parser
-│   ├── common/                   # Global exception handler & response envelope renderer
-│   └── config/                   # Settings (base, development, production)
-│
-├── docker-compose.yml            # Production docker stack (Django + Postgres + Redis + Celery)
-└── .github/workflows/ci.yml      # CI pipeline for automated testing
+├── lib/                          # Flutter Mobile Application (Provider + Dio)
+│   ├── config/                   # Theme, colors, spacing, routes (AppRoutes/AppPages)
+│   ├── core/                     # ApiClient, TokenRefreshManager, services, shared widgets
+│   ├── data/                     # Barrel exports (models/repositories) & CacheManager
+│   └── features/                 # Feature-first modules (auth, dashboard, kitchen, scan, recipes, meals, grocery_list, onboarding, profile, home)
+├── test/                         # Flutter unit & widget tests (59 tests)
+├── backend/                      # Django REST Framework + Celery API
+│   ├── apps/                     # accounts, groceries, grocery_lists, meals, notifications, recipes, scans
+│   ├── integrations/             # AI facade (openai_client, gemini_client, model_router) & OCR (google_vision_client, text_parser)
+│   ├── common/                   # WrappedJSONRenderer, custom_exception_handler, IsOwner permission
+│   ├── config/                   # Settings (base, development, production), Celery app, startup checks
+│   └── requirements/             # base.txt, development.txt, production.txt
+└── docs/                         # Complete technical, API, DB, audit, and viva documentation
 ```
 
 ---
 
-## 🤖 AI Provider Fallback Architecture
+## Environment Variables (Backend)
 
-FreshTrack uses an `AIService` facade with dynamic multi-provider fallback. The system attempts requests using the primary provider (Google Gemini) and automatically falls back to secondary providers (OpenAI GPT-4o-mini) if rate limits, network outages, or API errors occur.
-
-### AI Configuration & Environment Variables
-
-| Variable | Default | Description |
-|---|---|---|
-| `AI_PROVIDER_ORDER` | `gemini,openai` | Ordered list of AI providers to try for inference |
-| `GEMINI_API_KEY` | `""` | Google Gemini API key (`google-genai` SDK) |
-| `GEMINI_MODEL_NAME` | `gemini-2.5-flash` | Multimodal model for scans & meal inference |
-| `GEMINI_RECIPE_MODEL_NAME` | `gemini-2.5-flash` | Model for recipe generation |
-| `OPENAI_API_KEY` | `""` | OpenAI API key for fallback provider |
-| `OPENAI_MODEL_NAME` | `gpt-4o-mini` | OpenAI vision & JSON model for fallback |
-
-### How Provider Fallback Works
-1. When a multimodal vision scan, meal ingredient inference, or recipe generation request arrives, `AIService` inspects `AI_PROVIDER_ORDER`.
-2. It attempts execution with the first enabled provider (e.g. Gemini).
-3. If the primary provider raises an exception (e.g. 429 Rate Limit, 503 Service Unavailable, or invalid API key), `AIService` catches the failure, logs a warning, and seamlessly retries with the next provider (e.g. OpenAI).
-4. If all configured providers fail, an explicit exception is raised so API endpoints return standardized 502/500 error envelopes without corrupting database transactions.
+| Variable | Default / Example | Description |
+| :--- | :--- | :--- |
+| `DJANGO_SETTINGS_MODULE` | `config.settings.production` | Settings module (`development` locally, `production` on Render) |
+| `SECRET_KEY` | *(required in prod)* | Django cryptographic signing key |
+| `DATABASE_URL` | `postgres://...` | PostgreSQL connection string (SSL required in production) |
+| `REDIS_URL` / `CELERY_BROKER_URL` | `redis://localhost:6379/0` | Redis broker & cache URL |
+| `AI_PROVIDER_ORDER` | `openai,gemini` | Comma-separated AI provider priority |
+| `OPENAI_API_KEY` | `""` | OpenAI API key (must be set on Web Service & Celery Worker) |
+| `OPENAI_MODEL` | `gpt-4.1-mini` | OpenAI multimodal vision model |
+| `GEMINI_API_KEY` | `""` | Google Gemini API key |
+| `GEMINI_MODEL_NAME` | `gemini-3.5-flash-lite` | Primary Gemini model |
+| `AI_REQUEST_TIMEOUT_SECONDS` | `35` | Per-provider AI timeout budget (seconds) |
 
 ---
 
-## 🚀 Quick Start (Local Development)
+## Quick Start (Local Development)
 
-### 1. Prerequisites
-- Python 3.11+
-- Flutter 3.19+
-- Docker & Docker Compose (optional for full stack)
-
-### 2. Backend Setup
-```bash
+### Backend (Django + Celery)
+```powershell
 cd backend
-python -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
 pip install -r requirements/development.txt
-
-# Copy example environment variables
-cp .env.example .env
-
-# Run migrations
-python manage.py migrate --settings=config.settings.development
-
-# Start development server
-python manage.py runserver --settings=config.settings.development
+python manage.py migrate
+python manage.py runserver 0.0.0.0:8000
 ```
-
-#### 🔑 OCR Credential Setup (Google Cloud Vision)
-- **Google Cloud Vision OCR** requires a dedicated service-account key JSON file configured via the `GOOGLE_APPLICATION_CREDENTIALS` environment variable (distinct from `GEMINI_API_KEY`), in a GCP project with the **Cloud Vision API** enabled and billing active.
-- **Graceful Fallback**: If `GOOGLE_APPLICATION_CREDENTIALS` is not set or the GCP Vision client cannot initialize, OCR silently disables itself. Multimodal grocery scanning and date estimation still operate seamlessly using Gemini Vision alone (without supplementary OCR date verification).
-
-### 3. Flutter App Setup
-```bash
-flutter pub get
-flutter run
-```
-
----
-
-## 🐳 Docker Deployment
-
-To launch the full production environment (PostgreSQL + Redis + Django Web API + Celery Worker + Celery Beat):
-
-```bash
-docker-compose up --build -d
-```
-
----
-
-## 🧪 Running Tests
-
-### Backend Tests
-```bash
+Run Celery worker (in a separate terminal with Redis running):
+```powershell
 cd backend
-python manage.py test --settings=config.settings.development
+celery -A config worker --loglevel=info
+```
+Run all backend tests:
+```powershell
+python backend/manage.py test apps
 ```
 
-### Flutter Tests
-```bash
+### Frontend (Flutter)
+```powershell
+flutter pub get
+flutter analyze
 flutter test
+flutter run --dart-define=API_BASE_URL=http://10.0.2.2:8000/api/v1
+```
+To build an APK:
+```powershell
+flutter build apk --release
 ```
 
 ---
 
-## 🔒 Security & Deployment Checklist
-- `CORS_ALLOW_ALL_ORIGINS = False` in `config/settings/base.py`.
-- Django System Check `check_secret_key_not_insecure` enforces strong `SECRET_KEY` when `DEBUG=False`.
-- All inventory updates use atomic transactions with `select_for_update()` row-level locks.
-- IDOR protection enforced on all ViewSets via `request.user` queryset scoping.
-- Standard response envelope: `{"success": true, "data": {...}, "message": "..."}`.
+## Documentation Index
+
+- [APPLICATION_FLOW.md](docs/APPLICATION_FLOW.md) — End-to-end execution flows for every feature
+- [ARCHITECTURE.md](docs/ARCHITECTURE.md) — System architecture, modules, and design patterns
+- [ROOT_CAUSE_ANALYSIS.md](docs/ROOT_CAUSE_ANALYSIS.md) — Audited issues, root causes, and implemented fixes
+- [FEATURE_TEST_MATRIX.md](docs/FEATURE_TEST_MATRIX.md) — Feature-by-feature verification matrix
+- [API_DOCUMENTATION.md](docs/API_DOCUMENTATION.md) — REST API endpoints, payloads, and envelopes
+- [DATABASE_DOCUMENTATION.md](docs/DATABASE_DOCUMENTATION.md) — Schema, models, and data integrity rules
+- [CHANGELOG.md](docs/CHANGELOG.md) — History of audit fixes and optimizations
+- [PROJECT_VIVA_GUIDE.md](docs/PROJECT_VIVA_GUIDE.md) — Beginner-friendly explanation & viva Q&A
+- [FINAL_AUDIT_REPORT.md](docs/FINAL_AUDIT_REPORT.md) — Final engineering & security assessment

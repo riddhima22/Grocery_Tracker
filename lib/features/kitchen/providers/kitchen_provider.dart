@@ -13,6 +13,7 @@ class KitchenProvider extends ChangeNotifier {
   bool _isLoading = false;
   bool _isFetching = false;
   String? _errorMessage;
+  int _sessionEpoch = 0;
 
   KitchenProvider() {
     _loadInitialCachedItems();
@@ -70,6 +71,17 @@ class KitchenProvider extends ChangeNotifier {
     }
   }
 
+  /// Resets in-memory kitchen state and invalidates any in-flight fetches.
+  void reset() {
+    _sessionEpoch++;
+    _items = [];
+    _isLoading = false;
+    _isFetching = false;
+    _errorMessage = null;
+    _deletingItemIds.clear();
+    notifyListeners();
+  }
+
   /// Fetches kitchen items using a fast cache-first / stale-while-revalidate strategy.
   /// If cached data exists, it renders immediately (0ms) and refreshes in the background.
   Future<void> fetchKitchenItems({bool forceRefresh = false}) async {
@@ -101,8 +113,13 @@ class KitchenProvider extends ChangeNotifier {
     }
 
     _isFetching = true;
+    final int requestEpoch = _sessionEpoch;
     try {
       final remoteItems = await _groceryRepository.getGroceries();
+      if (requestEpoch != _sessionEpoch) {
+        // Session was reset/logged out while request was in flight; discard result
+        return;
+      }
       _items = remoteItems;
       _errorMessage = null;
       _isLoading = false;

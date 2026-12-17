@@ -12,6 +12,22 @@ from .models import GroceryActivity, GroceryItem
 from .serializers import GroceryItemSerializer
 
 logger = logging.getLogger('freshtrack.groceries')
+MAX_DECIMAL_MAGNITUDE = decimal.Decimal('9999999.999')
+
+
+def _parse_finite_decimal(raw_value, field_label='quantity'):
+    """Parse a finite Decimal within database precision bounds, or raise ValueError."""
+    if raw_value is None or isinstance(raw_value, bool):
+        raise ValueError(f"Invalid {field_label} format.")
+    try:
+        val = decimal.Decimal(str(raw_value).strip())
+    except (ValueError, TypeError, decimal.InvalidOperation) as exc:
+        raise ValueError(f"Invalid {field_label} format.") from exc
+    if not val.is_finite():
+        raise ValueError(f"{field_label.capitalize()} must be a finite number.")
+    if abs(val) > MAX_DECIMAL_MAGNITUDE:
+        raise ValueError(f"{field_label.capitalize()} exceeds maximum allowed magnitude.")
+    return val
 
 class GroceryItemViewSet(viewsets.ModelViewSet):
     serializer_class = GroceryItemSerializer
@@ -42,7 +58,7 @@ class GroceryItemViewSet(viewsets.ModelViewSet):
 
     def perform_update(self, serializer):
         with transaction.atomic():
-            old_qty = self.get_object().quantity
+            old_qty = serializer.instance.quantity
             item = serializer.save()
             new_qty = item.quantity
 
@@ -82,9 +98,9 @@ class GroceryItemViewSet(viewsets.ModelViewSet):
             return Response({"success": False, "error": "Adjustment field is required."}, status=400)
 
         try:
-            adjustment_val = decimal.Decimal(str(adjustment))
-        except (ValueError, TypeError):
-            return Response({"success": False, "error": "Invalid decimal format."}, status=400)
+            adjustment_val = _parse_finite_decimal(adjustment, field_label='adjustment')
+        except ValueError as exc:
+            return Response({"success": False, "error": str(exc)}, status=400)
 
         with transaction.atomic():
             # Refresh from database and row-lock to avoid lost updates
@@ -129,9 +145,9 @@ class GroceryItemViewSet(viewsets.ModelViewSet):
                 consume_val = old_qty
             else:
                 try:
-                    consume_val = decimal.Decimal(str(consume_qty))
-                except (ValueError, TypeError):
-                    return Response({"success": False, "error": "Invalid consume quantity format."}, status=400)
+                    consume_val = _parse_finite_decimal(consume_qty, field_label='consume quantity')
+                except ValueError as exc:
+                    return Response({"success": False, "error": str(exc)}, status=400)
 
             if consume_val <= 0:
                 return Response({"success": False, "error": "Consume quantity must be greater than zero."}, status=400)
@@ -191,9 +207,9 @@ class GroceryItemViewSet(viewsets.ModelViewSet):
                 waste_val = old_qty
             else:
                 try:
-                    waste_val = decimal.Decimal(str(waste_qty))
-                except (ValueError, TypeError):
-                    return Response({"success": False, "error": "Invalid waste quantity format."}, status=400)
+                    waste_val = _parse_finite_decimal(waste_qty, field_label='waste quantity')
+                except ValueError as exc:
+                    return Response({"success": False, "error": str(exc)}, status=400)
 
             if waste_val <= 0:
                 return Response({"success": False, "error": "Waste quantity must be greater than zero."}, status=400)
@@ -286,6 +302,8 @@ class GroceryItemViewSet(viewsets.ModelViewSet):
                 expiring += 1
             else:
                 fresh += 1
+
+        total = fresh + expiring + expired
 
         return Response({
             "success": True,

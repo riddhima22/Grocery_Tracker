@@ -142,15 +142,22 @@ class GroceryListViewSet(viewsets.ModelViewSet):
                             suggestions_added += 1
 
             # Source 4: If list is still completely empty, suggest common kitchen essentials
+            # respecting user's dietary preferences and allergies
             if active_list.items.filter(purchased=False).count() == 0:
+                user_allergies = [a.lower().strip() for a in (user.allergies or []) if isinstance(a, str)]
+                diet = (getattr(user, 'diet_type', '') or '').lower()
                 essentials = [
-                    ('Fresh Milk', '1.0', 'L', 'Kitchen staple replenishment'),
-                    ('Eggs', '6.0', 'pcs', 'High-protein breakfast staple'),
-                    ('Bread', '1.0', 'pack', 'Breakfast staple'),
-                    ('Tomatoes', '1.0', 'kg', 'Cooking essential'),
-                    ('Onions', '1.0', 'kg', 'Cooking essential'),
+                    ('Fresh Milk', '1.0', 'L', 'Kitchen staple replenishment', {'dairy', 'milk', 'vegan'}),
+                    ('Eggs', '6.0', 'pcs', 'High-protein breakfast staple', {'egg', 'eggs', 'vegan', 'veg'}),
+                    ('Bread', '1.0', 'pack', 'Breakfast staple', {'gluten', 'wheat'}),
+                    ('Tomatoes', '1.0', 'kg', 'Cooking essential', set()),
+                    ('Onions', '1.0', 'kg', 'Cooking essential', set()),
                 ]
-                for name, qty, unit, reason in essentials:
+                for name, qty, unit, reason, tags in essentials:
+                    if diet == 'vegan' and 'vegan' in tags:
+                        continue
+                    if any(a in tags or a in name.lower() for a in user_allergies):
+                        continue
                     GroceryListItem.objects.create(
                         grocery_list=active_list,
                         name=name,
@@ -251,15 +258,15 @@ class GroceryListViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['post'], url_path='items/(?P<item_pk>[^/.]+)/mark-purchased')
     def mark_purchased(self, request, pk=None, item_pk=None):
         list_obj = self.get_object()
-        try:
-            item = list_obj.items.get(id=item_pk)
-        except GroceryListItem.DoesNotExist:
-            raise ResourceNotFoundException("Item not found in grocery list.")
-
-        if item.purchased:
-            return Response({"success": False, "error": "Item is already marked purchased."}, status=400)
-
         with transaction.atomic():
+            try:
+                item = list_obj.items.select_for_update().get(id=item_pk)
+            except GroceryListItem.DoesNotExist:
+                raise ResourceNotFoundException("Item not found in grocery list.")
+
+            if item.purchased:
+                return Response({"success": False, "error": "Item is already marked purchased."}, status=400)
+
             item.purchased = True
             item.feedback = GroceryListItem.Feedbacks.ACCEPTED
             item.save()

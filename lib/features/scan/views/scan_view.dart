@@ -963,7 +963,16 @@ class _ScanViewState extends State<ScanView>
           ],
         ),
       ),
-    );
+    ).whenComplete(() {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        nameController.dispose();
+        brandController.dispose();
+        descController.dispose();
+        qtyController.dispose();
+        netValController.dispose();
+        zoneController.dispose();
+      });
+    });
   }
 
   Widget _buildSuccessState(ScanProvider scan) {

@@ -102,6 +102,8 @@ class AuthTests(APITestCase):
 
 class SecurityAuthTests(APITestCase):
     def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
         self.google_url = reverse('google_login')
         self.apple_url = reverse('apple_login')
         self.verify_email_url = reverse('verify_email')
@@ -354,3 +356,47 @@ class JWTTokenLifecycleTests(APITestCase):
         self.client.credentials()
         blacklisted_refresh_res = self.client.post(self.refresh_url, {'refresh': refresh_token_2}, format='json')
         self.assertEqual(blacklisted_refresh_res.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_password_reset_revokes_outstanding_refresh_tokens(self):
+        """Resetting password must blacklist all existing refresh tokens for the user."""
+        user = User.objects.create_user(
+            email='pw_revoke@example.com',
+            password='OldPassword123!',
+            display_name='Revoke Tester'
+        )
+        login_res = self.client.post(self.login_url, {'email': 'pw_revoke@example.com', 'password': 'OldPassword123!'}, format='json')
+        self.assertEqual(login_res.status_code, status.HTTP_200_OK)
+        old_refresh = login_res.data.get('data', login_res.data)['refresh']
+
+        reset_token = PasswordResetToken.create_for_user(user)
+        reset_res = self.client.post(
+            reverse('reset_password'),
+            {'token': reset_token.token, 'password': 'NewStrongPassword123!'},
+            format='json'
+        )
+        self.assertEqual(reset_res.status_code, status.HTTP_200_OK)
+
+        # Old refresh token must now be rejected
+        reuse_res = self.client.post(self.refresh_url, {'refresh': old_refresh}, format='json')
+        self.assertEqual(reuse_res.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    @patch('apps.accounts.views._verify_google_id_token')
+    def test_google_login_prevents_pre_account_takeover(self, mock_verify):
+        """Unverified password signup must have its password invalidated when claimed by verified Google OAuth."""
+        victim = User.objects.create_user(
+            email='pre_takeover@example.com',
+            password='AttackerKnownPassword123!',
+            display_name='Pre Account'
+        )
+        self.assertFalse(victim.email_verified)
+        mock_verify.return_value = {
+            'email': 'pre_takeover@example.com',
+            'email_verified': True,
+            'name': 'Real Owner'
+        }
+        res = self.client.post(reverse('google_login'), {'token': 'valid-google-id-token'}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+
+        victim.refresh_from_db()
+        self.assertTrue(victim.email_verified)
+        self.assertFalse(victim.has_usable_password())

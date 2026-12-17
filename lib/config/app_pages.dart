@@ -5,7 +5,9 @@ import '../features/onboarding/views/onboarding_view.dart';
 import '../features/auth/views/login_view.dart';
 import '../features/auth/views/signup_view.dart';
 import '../features/auth/views/forgot_password_view.dart';
+import '../features/auth/views/reset_password_view.dart';
 import '../features/auth/views/verify_email_view.dart';
+import '../features/profile/views/legal_view.dart';
 import '../features/home/views/home_shell.dart';
 import '../features/scan/views/scan_view.dart';
 import '../features/scan/views/manual_add_view.dart';
@@ -23,7 +25,15 @@ class AppPages {
     AppRoutes.login: (context) => const LoginView(),
     AppRoutes.signup: (context) => const SignupView(),
     AppRoutes.forgotPassword: (context) => const ForgotPasswordView(),
+    AppRoutes.resetPassword: (context) {
+      final token = ModalRoute.of(context)?.settings.arguments as String?;
+      return ResetPasswordView(initialToken: token);
+    },
     AppRoutes.verifyEmail: (context) => const VerifyEmailView(),
+    AppRoutes.privacyPolicy: (context) =>
+        const LegalView(title: 'Privacy Policy', isPrivacyPolicy: true),
+    AppRoutes.terms: (context) =>
+        const LegalView(title: 'Terms & Conditions', isPrivacyPolicy: false),
     AppRoutes.home: (context) => const HomeShell(),
     AppRoutes.scan: (context) => const ScanView(),
     AppRoutes.barcodeScan: (context) => const BarcodeScannerView(),

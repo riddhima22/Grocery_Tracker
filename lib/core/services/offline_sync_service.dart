@@ -119,6 +119,16 @@ class OfflineSyncService {
     }
   }
 
+  /// Clear all queued offline operations (e.g. on logout or session expiry)
+  Future<void> clearQueue() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_keyQueue);
+    } catch (e) {
+      AppLogger.error('Failed to clear offline sync queue', e);
+    }
+  }
+
   /// Sync all pending queued operations to backend
   Future<void> syncPendingOperations() async {
     if (_isSyncing) return;

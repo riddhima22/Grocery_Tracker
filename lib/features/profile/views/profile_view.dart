@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:image_picker/image_picker.dart';
+import '../../../core/theme/app_colors.dart';
+import '../../../core/theme/theme_provider.dart';
 import '../../../config/app_icon_sizes.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../../config/app_colors.dart';
@@ -425,7 +427,70 @@ class _ProfileViewState extends State<ProfileView> {
 
                   // Actions Buttons
                   AppButton(text: 'Save Profile Preferences', onPressed: _save),
+                  AppGap.lg(context),
+
+                  // Appearance (Light / Dark / System Theme)
+                  Text('Appearance', style: AppTextStyles.headingMedium(context)),
+                  AppGap.xs(context),
+                  Consumer<ThemeProvider>(
+                    builder: (context, themeProvider, _) {
+                      return Container(
+                        decoration: BoxDecoration(
+                          color: FreshTrackColors.surface(context),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: FreshTrackColors.border(context)),
+                        ),
+                        child: Column(
+                          children: [
+                            _buildThemeOption(
+                              context,
+                              themeProvider,
+                              mode: ThemeMode.light,
+                              icon: Icons.wb_sunny_outlined,
+                              label: 'Light Mode',
+                            ),
+                            Divider(height: 1, color: FreshTrackColors.border(context)),
+                            _buildThemeOption(
+                              context,
+                              themeProvider,
+                              mode: ThemeMode.dark,
+                              icon: Icons.nightlight_round,
+                              label: 'Dark Mode',
+                            ),
+                            Divider(height: 1, color: FreshTrackColors.border(context)),
+                            _buildThemeOption(
+                              context,
+                              themeProvider,
+                              mode: ThemeMode.system,
+                              icon: Icons.smartphone_outlined,
+                              label: 'System Default',
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                  AppGap.md(context),
+
+                  // Legal & Info Links
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      TextButton(
+                        onPressed: () =>
+                            Navigator.pushNamed(context, AppRoutes.privacyPolicy),
+                        child: const Text('Privacy Policy'),
+                      ),
+                      const Text('•'),
+                      TextButton(
+                        onPressed: () =>
+                            Navigator.pushNamed(context, AppRoutes.terms),
+                        child: const Text('Terms & Conditions'),
+                      ),
+                    ],
+                  ),
                   AppGap.sm(context),
+
                   AppButton(
                     text: 'Log Out',
                     onPressed: _logout,
@@ -504,6 +569,34 @@ class _ProfileViewState extends State<ProfileView> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildThemeOption(
+    BuildContext context,
+    ThemeProvider themeProvider, {
+    required ThemeMode mode,
+    required IconData icon,
+    required String label,
+  }) {
+    final isSelected = themeProvider.themeMode == mode;
+    final primary = FreshTrackColors.primary(context);
+    return ListTile(
+      leading: Icon(
+        icon,
+        color: isSelected ? primary : FreshTrackColors.textSecondary(context),
+      ),
+      title: Text(
+        label,
+        style: AppTextStyles.labelMedium(context).copyWith(
+          color: isSelected ? primary : FreshTrackColors.textPrimary(context),
+          fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+        ),
+      ),
+      trailing: isSelected
+          ? Icon(Icons.check_circle, color: primary)
+          : const SizedBox.shrink(),
+      onTap: () => themeProvider.setThemeMode(mode),
     );
   }
 

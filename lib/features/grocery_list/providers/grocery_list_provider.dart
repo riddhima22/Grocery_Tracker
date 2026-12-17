@@ -14,6 +14,13 @@ class GroceryListProvider extends ChangeNotifier {
   bool get isLoading => _isLoading;
   String? get errorMessage => _errorMessage;
 
+  void reset() {
+    _currentList = null;
+    _isLoading = false;
+    _errorMessage = null;
+    notifyListeners();
+  }
+
   Future<void> fetchCurrentList() async {
     _isLoading = true;
     _errorMessage = null;

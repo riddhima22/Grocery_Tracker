@@ -102,6 +102,20 @@ class _ForgotPasswordViewState extends State<ForgotPasswordView> {
           AppGap.lg(context),
 
           AppButton(text: 'Send Reset Link', onPressed: _submit),
+          AppGap.sm(context),
+          Center(
+            child: TextButton(
+              onPressed: () {
+                Navigator.pushNamed(context, AppRoutes.resetPassword);
+              },
+              child: Text(
+                'Already have a reset token?',
+                style: AppTextStyles.labelMedium(
+                  context,
+                ).copyWith(color: AppColors.primary),
+              ),
+            ),
+          ),
           const Spacer(),
 
           Center(
@@ -160,7 +174,15 @@ class _ForgotPasswordViewState extends State<ForgotPasswordView> {
         ),
         const Spacer(),
         AppButton(
+          text: 'Enter Reset Token',
+          onPressed: () {
+            Navigator.pushNamed(context, AppRoutes.resetPassword);
+          },
+        ),
+        AppGap.sm(context),
+        AppButton(
           text: 'Back to Login',
+          style: AppButtonStyle.outline,
           onPressed: () {
             Navigator.pushNamedAndRemoveUntil(
               context,

@@ -44,7 +44,8 @@ class MealLogViewSet(viewsets.ModelViewSet):
         meal_log.save()
 
         # Gather pantry items
-        groceries = GroceryItem.objects.filter(user=user, quantity__gt=0).exclude(status='expired')
+        groceries = list(GroceryItem.objects.filter(user=user, quantity__gt=0).exclude(status='expired'))
+        grocery_map = {str(g.id): g for g in groceries}
         grocery_data = []
         for g in groceries:
             grocery_data.append({
@@ -55,11 +56,12 @@ class MealLogViewSet(viewsets.ModelViewSet):
                 "status": g.status
             })
 
+        from common.storage_utils import materialize_field_file
         ai_service = AIService()
-        image_path = meal_log.image.path if meal_log.image else None
 
         try:
-            ai_output = ai_service.infer_meal_ingredients(image_path, text_description, grocery_data)
+            with materialize_field_file(meal_log.image if image_file else None) as image_path:
+                ai_output = ai_service.infer_meal_ingredients(image_path, text_description, grocery_data)
         except AIContentBlockedError as e:
             logger.warning(f"Meal inference content blocked: {e}")
             meal_log.delete()
@@ -75,8 +77,7 @@ class MealLogViewSet(viewsets.ModelViewSet):
                 'message': 'Meal inference failed. Please try again later.',
                 'error': {
                     'code': 'MEAL_INFERENCE_FAILED',
-                    'message': 'Meal inference failed.',
-                    'details': str(e),
+                    'message': 'Meal inference failed. Please try again later.',
                 }
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
@@ -89,12 +90,7 @@ class MealLogViewSet(viewsets.ModelViewSet):
             candidates = []
             for item in ai_output.get('ingredients', []):
                 p_item_id = item.get('pantry_item_id')
-                pantry_item_ref = None
-                if p_item_id:
-                    try:
-                        pantry_item_ref = GroceryItem.objects.get(id=p_item_id, user=user)
-                    except (GroceryItem.DoesNotExist, Exception):
-                        pass
+                pantry_item_ref = grocery_map.get(str(p_item_id)) if p_item_id else None
 
                 candidates.append(MealIngredientCandidate(
                     meal_log=meal_log,

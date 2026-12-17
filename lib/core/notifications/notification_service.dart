@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -19,7 +20,13 @@ class NotificationService {
   factory NotificationService() => _instance;
   NotificationService._internal();
 
-  final FirebaseMessaging _fcm = FirebaseMessaging.instance;
+  FirebaseMessaging? get _fcm {
+    try {
+      return Firebase.apps.isNotEmpty ? FirebaseMessaging.instance : null;
+    } catch (_) {
+      return null;
+    }
+  }
   final FlutterLocalNotificationsPlugin _localNotifications =
       FlutterLocalNotificationsPlugin();
 
@@ -108,7 +115,8 @@ class NotificationService {
       });
 
       // 8. Handle Terminated App Notification Tap (Cold Start)
-      final initialMessage = await _fcm.getInitialMessage();
+      final fcm = _fcm;
+      final initialMessage = fcm != null ? await fcm.getInitialMessage() : null;
       if (initialMessage != null) {
         AppLogger.info(
           'Terminated app launched from notification: ${initialMessage.data}',
@@ -138,15 +146,18 @@ class NotificationService {
             ?.requestNotificationsPermission();
         AppLogger.info('Android notification permission granted: $granted');
       } else if (defaultTargetPlatform == TargetPlatform.iOS) {
-        final settings = await _fcm.requestPermission(
-          alert: true,
-          badge: true,
-          sound: true,
-          provisional: false,
-        );
-        AppLogger.info(
-          'iOS notification permission status: ${settings.authorizationStatus}',
-        );
+        final fcm = _fcm;
+        if (fcm != null) {
+          final settings = await fcm.requestPermission(
+            alert: true,
+            badge: true,
+            sound: true,
+            provisional: false,
+          );
+          AppLogger.info(
+            'iOS notification permission status: ${settings.authorizationStatus}',
+          );
+        }
       }
     } catch (e) {
       AppLogger.warning('Notification permission request skipped/failed: $e');
@@ -169,7 +180,9 @@ class NotificationService {
   /// Fetch token, setup refresh stream, and upload to backend
   Future<void> _initFcmTokenSync() async {
     try {
-      final token = await _fcm.getToken();
+      final fcm = _fcm;
+      if (fcm == null) return;
+      final token = await fcm.getToken();
       if (token != null && token.isNotEmpty) {
         AppLogger.info(
           'FCM Token generated: ${token.substring(0, token.length > 15 ? 15 : token.length)}...',
@@ -177,7 +190,7 @@ class NotificationService {
         await uploadFcmToken(token);
       }
 
-      _fcm.onTokenRefresh.listen((newToken) async {
+      fcm.onTokenRefresh.listen((newToken) async {
         AppLogger.info(
           'FCM Token refreshed: ${newToken.substring(0, newToken.length > 15 ? 15 : newToken.length)}...',
         );
@@ -325,10 +338,12 @@ class NotificationService {
   }
 
   Future<void> cancelAllNotifications() async {
+    if (!_initialized) return;
     await _localNotifications.cancelAll();
   }
 
   Future<void> scheduleExpiryAlertsForItems(List<dynamic> items) async {
+    if (!_initialized) return;
     await cancelAllNotifications();
     int id = 1;
     for (var item in items) {
