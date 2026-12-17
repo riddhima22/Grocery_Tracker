@@ -349,21 +349,34 @@ APPLE_CLIENT_ID = env('APPLE_CLIENT_ID', default='').strip().strip('\'"')
 FIREBASE_CREDENTIALS_JSON = env('FIREBASE_CREDENTIALS_JSON', default='')
 FIREBASE_PROJECT_ID = env('FIREBASE_PROJECT_ID', default='grocerytracker-9ae8c').strip()
 
-# Email / SMTP configuration
+# Email Configuration (Gmail REST API primary in production; console in local dev/tests)
+EMAIL_PROVIDER = env('EMAIL_PROVIDER', default='').strip().lower()
+GMAIL_CLIENT_ID = env('GMAIL_CLIENT_ID', default='').strip().strip('\'"')
+GMAIL_CLIENT_SECRET = env('GMAIL_CLIENT_SECRET', default='').strip().strip('\'"')
+GMAIL_REFRESH_TOKEN = env('GMAIL_REFRESH_TOKEN', default='').strip().strip('\'"')
+GMAIL_SENDER_EMAIL = env('GMAIL_SENDER_EMAIL', default='').strip().strip('\'"')
+
 EMAIL_HOST = env('EMAIL_HOST', default='').strip()
 EMAIL_PORT = env.int('EMAIL_PORT', default=587)
 EMAIL_USE_TLS = env.bool('EMAIL_USE_TLS', default=True)
 EMAIL_USE_SSL = env.bool('EMAIL_USE_SSL', default=False)
 EMAIL_HOST_USER = env('EMAIL_HOST_USER', default='').strip()
 EMAIL_HOST_PASSWORD = env('EMAIL_HOST_PASSWORD', default='')
-EMAIL_TIMEOUT = env.int('EMAIL_TIMEOUT', default=10)
-DEFAULT_FROM_EMAIL = env('DEFAULT_FROM_EMAIL', default=(EMAIL_HOST_USER or 'noreply@freshtrack.app')).strip()
+EMAIL_TIMEOUT = env.int('EMAIL_TIMEOUT', default=15)
+DEFAULT_FROM_EMAIL = env(
+    'DEFAULT_FROM_EMAIL',
+    default=(GMAIL_SENDER_EMAIL or EMAIL_HOST_USER or 'noreply@freshtrack.app'),
+).strip()
 
-_default_email_backend = (
-    'django.core.mail.backends.console.EmailBackend'
-    if (is_dev_or_test and not EMAIL_HOST)
-    else 'django.core.mail.backends.smtp.EmailBackend'
-)
+if EMAIL_PROVIDER == 'gmail_api':
+    _default_email_backend = 'common.email_backends.GmailAPIEmailBackend'
+elif EMAIL_PROVIDER == 'smtp' and EMAIL_HOST:
+    _default_email_backend = 'django.core.mail.backends.smtp.EmailBackend'
+elif is_dev_or_test:
+    _default_email_backend = 'django.core.mail.backends.console.EmailBackend'
+else:
+    _default_email_backend = 'common.email_backends.GmailAPIEmailBackend'
+
 EMAIL_BACKEND = env('EMAIL_BACKEND', default=_default_email_backend)
 
 

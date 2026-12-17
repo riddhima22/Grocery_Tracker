@@ -302,8 +302,13 @@ class VerifyEmailView(APIView):
     authentication_classes = ()
     permission_classes = (AllowAny,)
 
+    def get(self, request):
+        """Support verification links opened directly with ?token=..."""
+        return self.post(request)
+
     def post(self, request):
-        token_str = request.data.get('token') or request.query_params.get('token')
+        raw_token = request.data.get('token') or request.query_params.get('token')
+        token_str = raw_token.strip() if isinstance(raw_token, str) else ''
 
         # Case 1: Token provided (via link click or manual code entry)
         if token_str:
@@ -390,6 +395,10 @@ class ResendVerificationView(APIView):
             logger.info(f"Resent verification email for user_id={user.id}")
         except Exception as e:
             logger.error(f"Failed to resend verification email for user_id={user.id}: {type(e).__name__}: {e}")
+            return Response({
+                "success": False,
+                "error": "Unable to send verification email right now. Please try again later."
+            }, status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
         return Response({
             "success": True,
