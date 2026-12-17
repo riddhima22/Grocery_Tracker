@@ -251,11 +251,17 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
-  Future<void> resendVerification() async {
+  Future<bool> resendVerification() async {
+    _errorMessage = null;
     try {
       await _authRepository.resendVerification();
+      notifyListeners();
+      return true;
     } catch (e) {
+      _errorMessage = e.toString();
       AppLogger.error('Resend verification failed', e);
+      notifyListeners();
+      return false;
     }
   }
 

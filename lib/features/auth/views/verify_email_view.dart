@@ -55,8 +55,16 @@ class _VerifyEmailViewState extends State<VerifyEmailView> {
   Future<void> _resend() async {
     if (_countdown > 0) return;
     final auth = context.read<AuthProvider>();
-    await auth.resendVerification();
-    _startCountdown();
+    final sent = await auth.resendVerification();
+    if (!mounted) return;
+    if (sent) {
+      _startCountdown();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Verification code sent to your email.'),
+        ),
+      );
+    }
   }
 
   Future<void> _checkStatus() async {

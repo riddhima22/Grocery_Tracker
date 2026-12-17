@@ -110,11 +110,25 @@ def check_auth_and_email_configuration(app_configs, **kwargs):
                 )
             )
         email_backend = getattr(settings, 'EMAIL_BACKEND', '')
-        if 'smtp' in email_backend and not getattr(settings, 'EMAIL_HOST', ''):
+        if email_backend == 'common.email_backends.GmailAPIEmailBackend' or getattr(settings, 'EMAIL_PROVIDER', '') == 'gmail_api':
+            missing_gmail = [
+                key
+                for key in ('GMAIL_CLIENT_ID', 'GMAIL_CLIENT_SECRET', 'GMAIL_REFRESH_TOKEN')
+                if not getattr(settings, key, '')
+            ]
+            if missing_gmail:
+                warnings.append(
+                    Warning(
+                        f"Gmail API email backend is missing credentials: {', '.join(missing_gmail)}.",
+                        hint='Set GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN, GMAIL_SENDER_EMAIL, and DEFAULT_FROM_EMAIL.',
+                        id='freshtrack.W005',
+                    )
+                )
+        elif 'smtp' in email_backend and not getattr(settings, 'EMAIL_HOST', ''):
             warnings.append(
                 Warning(
                     'EMAIL_HOST is not configured in production; verification and password-reset emails will fail.',
-                    hint='Set EMAIL_HOST, EMAIL_PORT, EMAIL_USE_TLS, EMAIL_HOST_USER, EMAIL_HOST_PASSWORD, and DEFAULT_FROM_EMAIL.',
+                    hint='Configure EMAIL_PROVIDER=gmail_api with Gmail OAuth credentials or set EMAIL_HOST.',
                     id='freshtrack.W005',
                 )
             )

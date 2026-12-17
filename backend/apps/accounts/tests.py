@@ -490,7 +490,94 @@ class JWTTokenLifecycleTests(APITestCase):
             token_obj = EmailVerificationToken.objects.filter(user=user, is_used=False).first()
             self.assertIn(token_obj.token, mail.outbox[1].body)
 
-            verify_res = self.client.post(reverse('verify_email'), {'token': token_obj.token}, format='json')
+            verify_res = self.client.post(reverse('verify_email'), {'token': f"  {token_obj.token}  "}, format='json')
             self.assertEqual(verify_res.status_code, status.HTTP_200_OK)
             user.refresh_from_db()
             self.assertTrue(user.email_verified)
+
+    @patch('common.email_backends.requests.post')
+    def test_gmail_api_email_backend_refreshes_token_and_sends_https(self, mock_post):
+        """GmailAPIEmailBackend exchanges refresh token for access token and sends MIME via Gmail REST API."""
+        from unittest.mock import MagicMock
+        from django.core.mail import send_mail
+        from django.test import override_settings
+        from common.email_backends import GmailAPIEmailBackend, GOOGLE_OAUTH_TOKEN_URL, GMAIL_SEND_URL
+
+        GmailAPIEmailBackend.clear_token_cache()
+
+        oauth_resp = MagicMock(status_code=200)
+        oauth_resp.json.return_value = {'access_token': 'fresh-access-token', 'expires_in': 3600}
+        gmail_resp = MagicMock(status_code=200)
+        gmail_resp.json.return_value = {'id': 'msg-123'}
+        mock_post.side_effect = [oauth_resp, gmail_resp]
+
+        with override_settings(
+            EMAIL_BACKEND='common.email_backends.GmailAPIEmailBackend',
+            GMAIL_CLIENT_ID='client-id',
+            GMAIL_CLIENT_SECRET='client-secret',
+            GMAIL_REFRESH_TOKEN='refresh-token',
+            GMAIL_SENDER_EMAIL='sender@freshtrack.app',
+            DEFAULT_FROM_EMAIL='sender@freshtrack.app',
+        ):
+            sent = send_mail(
+                'Verify your FreshTrack account',
+                'Code: abc123',
+                'sender@freshtrack.app',
+                ['recipient@example.com'],
+                fail_silently=False,
+            )
+
+        self.assertEqual(sent, 1)
+        self.assertEqual(mock_post.call_count, 2)
+        self.assertEqual(mock_post.call_args_list[0].args[0], GOOGLE_OAUTH_TOKEN_URL)
+        self.assertEqual(mock_post.call_args_list[1].args[0], GMAIL_SEND_URL)
+        self.assertIn('Bearer fresh-access-token', mock_post.call_args_list[1].kwargs['headers']['Authorization'])
+        self.assertIn('raw', mock_post.call_args_list[1].kwargs['json'])
+
+    @patch('common.email_backends.requests.post')
+    def test_gmail_api_email_backend_retries_once_on_401_expired_access_token(self, mock_post):
+        """If Gmail API returns 401 on cached token, backend refreshes OAuth token and retries once."""
+        from unittest.mock import MagicMock
+        from django.core.mail import send_mail
+        from django.test import override_settings
+        from common.email_backends import GmailAPIEmailBackend
+
+        GmailAPIEmailBackend.clear_token_cache()
+
+        oauth_1 = MagicMock(status_code=200)
+        oauth_1.json.return_value = {'access_token': 'stale-token', 'expires_in': 3600}
+        gmail_401 = MagicMock(status_code=401)
+        oauth_2 = MagicMock(status_code=200)
+        oauth_2.json.return_value = {'access_token': 'refreshed-token', 'expires_in': 3600}
+        gmail_200 = MagicMock(status_code=200)
+        gmail_200.json.return_value = {'id': 'msg-456'}
+        mock_post.side_effect = [oauth_1, gmail_401, oauth_2, gmail_200]
+
+        with override_settings(
+            EMAIL_BACKEND='common.email_backends.GmailAPIEmailBackend',
+            GMAIL_CLIENT_ID='client-id',
+            GMAIL_CLIENT_SECRET='client-secret',
+            GMAIL_REFRESH_TOKEN='refresh-token',
+            GMAIL_SENDER_EMAIL='sender@freshtrack.app',
+            DEFAULT_FROM_EMAIL='sender@freshtrack.app',
+        ):
+            sent = send_mail('Subject', 'Body', 'sender@freshtrack.app', ['user@example.com'], fail_silently=False)
+
+        self.assertEqual(sent, 1)
+        self.assertEqual(mock_post.call_count, 4)
+
+    def test_resend_verification_returns_503_when_email_delivery_fails(self):
+        """Resend verification returns 503 if the email backend fails instead of falsely reporting success."""
+        from django.test import override_settings
+
+        user = User.objects.create_user(email='failmail@example.com', password='Password123!', email_verified=False)
+        self.client.force_authenticate(user=user)
+        with override_settings(
+            EMAIL_BACKEND='common.email_backends.GmailAPIEmailBackend',
+            GMAIL_CLIENT_ID='',
+            GMAIL_CLIENT_SECRET='',
+            GMAIL_REFRESH_TOKEN='',
+        ):
+            res = self.client.post(reverse('resend_verification'), {}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+        self.assertFalse(res.data['success'])
